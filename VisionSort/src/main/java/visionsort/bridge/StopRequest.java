@@ -10,16 +10,22 @@ package visionsort.bridge;
 
 import java.util.Set;
 
+import com.google.common.eventbus.Subscribe;
 import com.google.gson.JsonObject;
 
 import forge.game.Game;
+import forge.game.event.GameEvent;
+import forge.game.event.GameEventTurnBegan;
 import forge.game.phase.PhaseHandler;
 import forge.game.player.Player;
 
 /**
  * A Test game's Stop (the "stop" command), for one running play game. Owned by its PlayCommand.
  *
- * The serve thread asks ({@link #ask}), noting the turn and whose it is at that moment. Each seat's
+ * The serve thread asks ({@link #ask}), noting the turn and whose it is at that moment - as Forge last announced
+ * them (its turn-began event, one value from the game thread): read off the game's phase handler from the serve
+ * thread, the number and the owner could come from either side of a turn change (seen in the real-Forge tier: a
+ * stop said "at once" on the other seat's turn). Each seat's
  * DecisionHook then checks at every real top-level decision, on the game thread ({@link #check}):
  *  - the turn is past the one asked on: the game ends here ("after_turn": that turn finished, and the
  *    next one's untap, upkeep and draw happened, but nobody has acted in it);
@@ -44,13 +50,22 @@ final class StopRequest {
     private volatile long graceNs;
     private volatile int askedTurn = -1;
     private volatile String askedOwner = "";
-    private volatile Game game;
+    private volatile Turn current;        // the turn under way, as Forge announced it (null: before the first)
     private volatile String how;          // at_once / after_turn / grace, once the game is stopped
     private volatile long stoppedNs;
 
-    /** The game, once created: a stop asked before it is answered at the first decision. */
+    private record Turn(int number, String owner) {}
+
+    /** The game, once created and before it starts: its turns are followed from here on. */
     void attach(final Game g) {
-        game = g;
+        g.subscribeToEvents(this);
+    }
+
+    @Subscribe
+    public void onEvent(final GameEvent event) {
+        if (event instanceof GameEventTurnBegan t) {
+            current = new Turn(t.turnNumber(), t.turnOwner() == null ? "" : t.turnOwner().getName());
+        }
     }
 
     /** From the serve thread. The turn and its owner are read once, without the game thread's lock. */
@@ -60,12 +75,10 @@ final class StopRequest {
         }
         askedNs = System.nanoTime();
         graceNs = graceS * 1_000_000_000L;
-        final Game g = game;
-        if (g != null) {
-            final PhaseHandler ph = g.getPhaseHandler();
-            final Player p = ph.getPlayerTurn();
-            askedTurn = ph.getTurn();
-            askedOwner = p == null ? "" : p.getName();
+        final Turn t = current;
+        if (t != null) {
+            askedTurn = t.number();
+            askedOwner = t.owner();
         }
         nowOn = seats;
         System.err.println("VisionSort stop: asked on turn " + askedTurn + " (" + describeOwner() + "), now on "
