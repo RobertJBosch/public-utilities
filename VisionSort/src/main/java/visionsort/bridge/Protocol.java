@@ -29,6 +29,8 @@ import com.google.gson.JsonParser;
  *                                        (every Forge AI setting with its explanation, and the
  *                                        values of Forge's profiles - see Skills.catalogue())
  *   {"cmd":"play", ...}               -> {"type":"result", ...}   (see {@link PlayCommand})
+ *                                        with "turns": true, {"type":"turn", "game":<its id>, ...} as each
+ *                                        turn begins (0.13.1)
  *   {"cmd":"stop", "game":<the play's id>, "now_on":["<seat>"], "grace_s":60}
  *                                     -> no reply of its own: the play's result says "stopped"
  *                                        (see StopRequest)
@@ -140,7 +142,7 @@ final class Protocol {
                             send(error(req, "A game against you is running: Forge plays one game at a time"));
                             continue;
                         }
-                        final RunningPlay play = new RunningPlay(idOf(req, "id"), new PlayCommand(req));
+                        final RunningPlay play = new RunningPlay(idOf(req, "id"), new PlayCommand(req, this::send));
                         playing = play;
                         final JsonObject r = req;
                         final Thread worker = new Thread(() -> play(play, r), "VisionSort play");

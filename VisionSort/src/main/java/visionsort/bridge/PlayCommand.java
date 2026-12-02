@@ -17,7 +17,9 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
+import com.google.common.eventbus.Subscribe;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -32,6 +34,8 @@ import forge.game.GameOutcome;
 import forge.game.GameRules;
 import forge.game.GameType;
 import forge.game.Match;
+import forge.game.event.GameEvent;
+import forge.game.event.GameEventTurnBegan;
 import forge.game.player.RegisteredPlayer;
 import forge.util.MyRandom;
 
@@ -54,6 +58,10 @@ import forge.util.MyRandom;
  * settings), "lookahead" (off / on / max; the request's "lookahead" is the default) and "mistakes"
  * (Novice's mistake rates, MistakePolicy.KINDS). See Skills and DecisionHook. A seat without
  * settings or mistakes plays exactly as Forge's own AI with that profile.
+ *
+ * "turns": true announces each turn as it begins, while the game plays (0.13.1):
+ *   {"type":"turn", "game":<the play's id>, "turn":7, "owner":"<seat>"}
+ * so VisionSort knows whose turn a Stop will land on (a play game says nothing else until its result).
  *
  * "first" names the seat that plays first; without it Forge flips for it. "record" adds the game
  * record ("events": each step's events; "steps": with a checksum of the state; "snapshots": with the
@@ -97,10 +105,27 @@ final class PlayCommand {
     private static final AtomicLong GAMES = new AtomicLong();
 
     private final JsonObject req;
+    private final Consumer<JsonObject> send;   // a message while the game plays (Protocol.send)
     private final StopRequest stop = new StopRequest();
 
-    PlayCommand(final JsonObject req) {
+    PlayCommand(final JsonObject req, final Consumer<JsonObject> send) {
         this.req = req;
+        this.send = send;
+    }
+
+    /** "turns": each turn announced as Forge begins it, on the game thread. Sending changes nothing in the game. */
+    private final class Turns {
+        @Subscribe
+        public void onEvent(final GameEvent event) {
+            if (event instanceof GameEventTurnBegan t) {
+                final JsonObject m = new JsonObject();
+                m.addProperty("type", "turn");
+                m.add("game", req.get("id"));
+                m.addProperty("turn", t.turnNumber());
+                m.addProperty("owner", t.turnOwner() == null ? "" : t.turnOwner().getName());
+                send.accept(m);
+            }
+        }
     }
 
     /** From the serve thread while the game runs: end it at the right decision (StopRequest). */
@@ -204,6 +229,9 @@ final class PlayCommand {
         }
         reply.add("effective", effective(game, seats));
         stop.attach(game);
+        if (req.has("turns") && req.get("turns").getAsBoolean() && req.has("id")) {
+            game.subscribeToEvents(new Turns());
+        }
 
         final long t0 = System.nanoTime();
         final Throwable[] failure = new Throwable[1];

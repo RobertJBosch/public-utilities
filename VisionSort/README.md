@@ -109,6 +109,9 @@ and talks to it over stdin / stdout.
   with "A game is running"). The game ends at a decision, by whose turn it is: at once on the turn of a seat named in
   `now_on`, otherwise as the turn ends (at the first decision of the next turn) - or, if the turn is still going
   after `grace_s`, from outside, the way the time limit ends a game. A game that isn't stopped plays exactly as before.
+- 0.13.1: `"turns": true` on a `play` request announces each turn as it begins
+  (`{"type":"turn","game":<the play's id>,"turn":7,"owner":"B"}`), so whoever sends a stop knows whose turn it will
+  land on - a play game says nothing else until its result. Announcing changes nothing in the game.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
@@ -165,6 +168,12 @@ Then send a request - one JSON object per line, for example:
 
 ```
 {"cmd":"play","id":1,"seed":101,"format":"Commander","lookahead":"off","log":true,"players":[{"name":"A","deck":"X:/decks/a.dck","profile":"Default"},{"name":"B","deck":"X:/decks/b.dck","profile":"Hardest"}]}
+```
+
+With `"turns": true` in the request, each turn is announced as it begins, while the game plays:
+
+```
+{"type":"turn","game":1,"turn":8,"owner":"B"}
 ```
 
 While that game plays, a stop names it by the play's id and the seats whose turn ends it at once:
