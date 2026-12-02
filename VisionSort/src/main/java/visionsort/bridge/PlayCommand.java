@@ -79,27 +79,45 @@ import forge.util.MyRandom;
  * interrupted; if its thread still won't stop, the reply says "restart_required" and the bridge
  * exits after sending it, rather than let a stray game thread disturb later games.
  *
+ * A Test game's Stop: while the game runs, Protocol hands this command a "stop" ({@link #stop}) and
+ * the game ends at a decision, by whose turn it is (see StopRequest). The reply then says
+ *   "stopped":true, "end_reason":"Stopped", "turns":9,
+ *   "stop":{"turn_owner":"<seat>", "turn":8, "how":"at_once" | "after_turn" | "grace", "ms_after_stop":12}
+ * with no "winner" or "draw": the game was cut short and isn't a result. A turn that outlives the
+ * stop's grace is ended the time limit's way, from this command's wait ("how":"grace").
+ *
  * "deck_sizes" counts what Forge actually loaded: Forge drops cards it can't find (it prints
  * "unsupported card"), so a 100-card deck that comes back as 99 lost a card.
  */
 final class PlayCommand {
     /** How long a game thread gets to stop after it's told the game is over. */
     private static final long STOP_GRACE_MS = 10_000;
+    /** How often the wait for the game looks at a stop's grace. */
+    private static final long WAIT_SLICE_MS = 100;
     private static final AtomicLong GAMES = new AtomicLong();
 
-    private PlayCommand() {}
+    private final JsonObject req;
+    private final StopRequest stop = new StopRequest();
 
-    static JsonObject run(final JsonObject req, final JsonObject reply) throws Exception {
+    PlayCommand(final JsonObject req) {
+        this.req = req;
+    }
+
+    /** From the serve thread while the game runs: end it at the right decision (StopRequest). */
+    void stop(final Set<String> nowOn, final int graceS) {
+        stop.ask(nowOn, graceS);
+    }
+
+    JsonObject run(final JsonObject reply) throws Exception {
         final List<String> profiles = new ArrayList<>();
         try {
-            return play(req, reply, profiles);
+            return play(reply, profiles);
         } finally {
             profiles.forEach(Skills::unregister);   // the seats' profiles live for one game only
         }
     }
 
-    private static JsonObject play(final JsonObject req, final JsonObject reply, final List<String> profiles)
-            throws Exception {
+    private JsonObject play(final JsonObject reply, final List<String> profiles) throws Exception {
         if (!req.has("seed")) {
             throw new IllegalArgumentException("A play request needs a \"seed\"");
         }
@@ -164,7 +182,7 @@ final class PlayCommand {
                     ? RegisteredPlayer.forCommander(deck) : new RegisteredPlayer(deck);
             rp.setPlayer(new BridgeLobbyPlayer(name, profile, new DecisionHook(name, policy, decisions,
                     keepDecisions, counts, recorder, lookahead != Skills.Lookahead.OFF, first).peek(Peek.from(p))
-                    .lucky(Lucky.Mode.from(p)).facts(facts)));
+                    .lucky(Lucky.Mode.from(p)).facts(facts).stop(stop)));
             players.add(rp);
             i++;
         }
@@ -185,6 +203,7 @@ final class PlayCommand {
             facts.attach(game);
         }
         reply.add("effective", effective(game, seats));
+        stop.attach(game);
 
         final long t0 = System.nanoTime();
         final Throwable[] failure = new Throwable[1];
@@ -197,9 +216,19 @@ final class PlayCommand {
         }, "VisionSort game " + seed);
         thread.setDaemon(true);
         thread.start();
-        thread.join(timeoutS * 1000L);
-        final boolean timedOut = thread.isAlive();
-        if (timedOut) {
+        // waited in slices, so a stopped game's turn that won't end is ended at the stop's grace
+        final long deadline = t0 + timeoutS * 1_000_000_000L;
+        boolean graceOut = false;
+        while (thread.isAlive() && !graceOut) {
+            final long leftMs = (deadline - System.nanoTime()) / 1_000_000;
+            if (leftMs <= 0) {
+                break;
+            }
+            thread.join(Math.min(WAIT_SLICE_MS, leftMs));
+            graceOut = thread.isAlive() && stop.graceRanOut();
+        }
+        final boolean timedOut = thread.isAlive() && !graceOut;
+        if (thread.isAlive()) {
             game.setGameOver(GameEndReason.Draw);
             thread.interrupt();   // an AI waiting on its own evaluation thread passes when interrupted
             thread.join(STOP_GRACE_MS);
@@ -213,8 +242,9 @@ final class PlayCommand {
             reply.addProperty("restart_required", true);
             return reply;
         }
-        if (failure[0] != null && !timedOut && !(failure[0] instanceof GameRecorder.StopAtStep)) {
-            // (a timed-out game is a draw, whatever its interrupted thread threw while stopping)
+        final boolean stopped = stop.stopped();
+        if (failure[0] != null && !timedOut && !stopped && !(failure[0] instanceof GameRecorder.StopAtStep)) {
+            // (a timed-out or stopped game ends here, whatever its interrupted thread threw while stopping)
             if (failure[0] instanceof Exception ex) {
                 throw ex;
             }
@@ -224,7 +254,12 @@ final class PlayCommand {
             game.setGameOver(GameEndReason.Draw);   // stopped at a step: the game ends here
         }
 
-        if (!recorder.stopped()) {
+        if (stopped) {
+            reply.addProperty("stopped", true);
+            reply.addProperty("end_reason", "Stopped");
+            reply.addProperty("turns", game.getPhaseHandler().getTurn());
+            reply.add("stop", stop.toJson());
+        } else if (!recorder.stopped()) {
             final GameOutcome outcome = game.getOutcome();
             // a game stopped at its time limit is a draw: Forge's Player.onGameOver gives every player
             // who hasn't lost a win, so the outcome would name the first seat the winner

@@ -104,6 +104,11 @@ and talks to it over stdin / stdout.
   {"<blocker id>": n}`: Forge's count - toughness less damage already marked or assigned - and 1 from a deathtouch
   source), and an answer that sends damage past the blockers before each has it is refused. Forge splits freely
   among blockers here (its orderCombatants rule is off: no damage assignment order).
+- 0.13.0: a running AI game can be stopped (`{"cmd":"stop"}`, below), for VisionSort's Test runs: the bridge keeps
+  reading requests while a `play` game runs (it answers `ping`, takes `stop` and `quit`, and refuses anything else
+  with "A game is running"). The game ends at a decision, by whose turn it is: at once on the turn of a seat named in
+  `now_on`, otherwise as the turn ends (at the first decision of the next turn) - or, if the turn is still going
+  after `grace_s`, from outside, the way the time limit ends a game. A game that isn't stopped plays exactly as before.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
@@ -161,6 +166,21 @@ Then send a request - one JSON object per line, for example:
 ```
 {"cmd":"play","id":1,"seed":101,"format":"Commander","lookahead":"off","log":true,"players":[{"name":"A","deck":"X:/decks/a.dck","profile":"Default"},{"name":"B","deck":"X:/decks/b.dck","profile":"Hardest"}]}
 ```
+
+While that game plays, a stop names it by the play's id and the seats whose turn ends it at once:
+
+```
+{"cmd":"stop","game":1,"now_on":["A"],"grace_s":60}
+```
+
+The stop has no reply of its own: the game's result says it was stopped, on which turn and whose, how it ended
+(`at_once`, `after_turn` or `grace`) and how long after the stop, and names no winner:
+
+```
+{"type":"result","id":1,"seed":101,"stopped":true,"end_reason":"Stopped","turns":9,"stop":{"turn_owner":"B","turn":8,"how":"after_turn","ms_after_stop":48},...}
+```
+
+A stop for a game that isn't running (it has just ended) is ignored.
 
 A bad request gets `{"type":"error","message":...}` and the bridge carries on. A reply with
 `"restart_required": true` (a game that wouldn't stop, or the JVM out of memory) is the last

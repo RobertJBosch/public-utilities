@@ -11,6 +11,8 @@ package visionsort.bridge;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.util.HashSet;
+import java.util.Set;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
@@ -27,11 +29,19 @@ import com.google.gson.JsonParser;
  *                                        (every Forge AI setting with its explanation, and the
  *                                        values of Forge's profiles - see Skills.catalogue())
  *   {"cmd":"play", ...}               -> {"type":"result", ...}   (see {@link PlayCommand})
+ *   {"cmd":"stop", "game":<the play's id>, "now_on":["<seat>"], "grace_s":60}
+ *                                     -> no reply of its own: the play's result says "stopped"
+ *                                        (see StopRequest)
  *   {"cmd":"play_human", ...}         -> {"type":"started", ...}, then the game's messages until
  *                                        "ended" (see {@link HumanGame}); one such game at a time
  *   {"cmd":"watch", ...}              -> an AI game streamed like play_human, for the table (see HumanGame)
  *   {"cmd":"answer" | "concede" | "stops" | "end", "game":...}   to the running play_human game
  *   {"cmd":"quit"}                    -> the process ends
+ *
+ * A play game runs on a worker thread, and requests are read while it plays: "stop" for that game,
+ * "ping" and "quit" (the process ends, and the game with it). Anything else is refused with "A game
+ * is running": Forge plays one game at a time. A stop for a game that isn't running is the normal
+ * race of Stop pressed as a game ends (its result is already on its way): logged and ignored.
  *
  * On start-up, before any request: {"type":"ready","forge":"2.0.16","startup_ms":...,"repeatable":true}.
  * A request that fails gets {"type":"error","message":...}; the bridge keeps serving. A reply with
@@ -45,6 +55,9 @@ final class Protocol {
     // not leave the field out - otherwise passes look like decisions that never finished
     private final Gson gson = new com.google.gson.GsonBuilder().serializeNulls().create();
     private volatile HumanGame human;      // the game against you, while it runs
+    private volatile RunningPlay playing;  // the AI game (play), while it runs
+    /** A stop's grace when the request doesn't give one: VisionSort's battle.stop_turn_grace_s. */
+    private static final int DEFAULT_STOP_GRACE_S = 60;
     /** How long a game you've left gets to stop before the next one starts. */
     private static final long LEFT_GAME_STOP_MS = 15_000;
 
@@ -73,6 +86,11 @@ final class Protocol {
             try {
                 req = JsonParser.parseString(line).getAsJsonObject();
                 final String cmd = req.has("cmd") ? req.get("cmd").getAsString() : "";
+                final RunningPlay running = playing;
+                if (running != null && !Set.of("stop", "ping", "quit").contains(cmd)) {
+                    send(error(req, "A game is running: Forge plays one game at a time"));
+                    continue;
+                }
                 switch (cmd) {
                     case "ping" -> send(message("pong", req));
                     case "resolve" -> send(ResolveCommand.run(req, message("resolved", req)));
@@ -122,10 +140,24 @@ final class Protocol {
                             send(error(req, "A game against you is running: Forge plays one game at a time"));
                             continue;
                         }
-                        final JsonObject result = PlayCommand.run(req, message("result", req));
-                        send(result);
-                        if (result.has("restart_required")) {
-                            return;   // a game thread wouldn't stop: end the process, VisionSort starts a new one
+                        final RunningPlay play = new RunningPlay(idOf(req, "id"), new PlayCommand(req));
+                        playing = play;
+                        final JsonObject r = req;
+                        final Thread worker = new Thread(() -> play(play, r), "VisionSort play");
+                        worker.start();
+                    }
+                    case "stop" -> {
+                        final String game = idOf(req, "game");
+                        if (running != null && running.id().equals(game)) {
+                            final Set<String> nowOn = new HashSet<>();
+                            if (req.has("now_on")) {
+                                req.getAsJsonArray("now_on").forEach(x -> nowOn.add(x.getAsString()));
+                            }
+                            final int graceS = req.has("grace_s") ? req.get("grace_s").getAsInt() : DEFAULT_STOP_GRACE_S;
+                            System.err.println("VisionSort stop: for game " + game);
+                            running.command().stop(nowOn, graceS);
+                        } else {
+                            System.err.println("VisionSort stop: for game " + game + ", which isn't running - ignored");
                         }
                     }
                     case "quit" -> {
@@ -148,6 +180,35 @@ final class Protocol {
                 send(error(req, e.getClass().getSimpleName() + ": " + e.getMessage()));
             }
         }
+    }
+
+    /** A play game and the id its request came with (what a stop names). */
+    private record RunningPlay(String id, PlayCommand command) {}
+
+    /** On the worker thread: the game, then its result. */
+    private void play(final RunningPlay play, final JsonObject req) {
+        JsonObject result;
+        try {
+            result = play.command().run(message("result", req));
+        } catch (VirtualMachineError e) {
+            // out of memory and the like: the process can't be trusted for another game
+            e.printStackTrace();
+            result = error(req, e.getClass().getSimpleName() + ": " + e.getMessage());
+            result.addProperty("restart_required", true);
+        } catch (Throwable e) {   // any other failure fails this game only
+            e.printStackTrace();
+            result = error(req, e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+        if (result.has("restart_required")) {
+            send(result);
+            System.exit(0);   // a game thread wouldn't stop: end the process, VisionSort starts a new one
+        }
+        playing = null;   // before the result: the next request can come the moment it's sent
+        send(result);
+    }
+
+    private static String idOf(final JsonObject req, final String key) {
+        return req.has(key) ? req.get(key).toString() : "";
     }
 
     private JsonObject message(final String type, final JsonObject req) {

@@ -40,7 +40,8 @@ import forge.game.player.Player;
  *    put back afterwards (the opponent can be asked something in the middle);
  *  - forces who plays first, if asked: Forge flips for it, then asks the winner's
  *    chooseStartingPlayer; the hook lets the AI answer (so the game's random numbers stay the
- *    same) and then names the requested seat.
+ *    same) and then names the requested seat;
+ *  - ends a play game that was asked to stop, at the decision where it should end (StopRequest).
  */
 public final class DecisionHook {
     private final String seat;
@@ -99,6 +100,14 @@ public final class DecisionHook {
         return this;
     }
 
+    private StopRequest stop;
+
+    /** A Test game's Stop, checked at each of this seat's real top-level decisions (null: none). */
+    DecisionHook stop(final StopRequest s) {
+        this.stop = s;
+        return this;
+    }
+
     Object call(final HookedControllerAi controller, final String decision, final Object[] args,
             final Supplier<Object> forge) {
         final Game game = controller.getGame();
@@ -114,6 +123,9 @@ public final class DecisionHook {
             listener.top(seat, decision);
         }
         if (top) {
+            if (stop != null) {
+                stop.check(game);                  // a Test game's Stop: may end the game here
+            }
             recorder.step(game, seat, decision);   // the state as the decision is asked; may stop the game here
             topDecision = decision;
         }
