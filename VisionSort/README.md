@@ -119,6 +119,14 @@ and talks to it over stdin / stdout.
   viewer may look at or play (Courser of Kruphix's or Future Sight's revealed top card, Bolas's Citadel's), each
   in `cards` with its `"from_top"` (0: the top). All of it only reads the game: seeds, checksums and replays are
   unchanged.
+- 0.15.0: blocking, for VisionSort's play table (its reports #7 and #8). A blockers decision has `"cant_block"`: for
+  each of your creatures that can block, the attackers it can't block on its own, each with why
+  (`{"<blocker id>": {"<attacker id>": "Emeria Angel has flying"}}`; also "... can't be blocked", "... is tapped",
+  otherwise "the rules don't allow it") - Forge's own pairwise rule, checked before any of your blocks is made. A
+  pair not listed may be blocked; rules about the whole set of blocks (menace, "blocks each combat if able") are
+  still checked when the blocks are answered, as before. A refusal of a block now always gives its reason. A
+  `play_human` request without stops stops at your declare-blockers step too (`"mine": ["main1", "blockers",
+  "main2"]`). All of it only reads the game: seeds, checksums and replays are unchanged.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:

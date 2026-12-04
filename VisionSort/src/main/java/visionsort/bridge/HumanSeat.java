@@ -50,6 +50,9 @@ import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.spellability.SpellAbilityView;
 import forge.game.spellability.StackItemView;
+import forge.game.staticability.StaticAbility;
+import forge.game.staticability.StaticAbilityCantAttackBlock;
+import forge.game.staticability.StaticAbilityMode;
 import forge.game.zone.ZoneType;
 import forge.gamemodes.match.AbstractGuiGame;
 import forge.gamemodes.match.Selection;
@@ -768,7 +771,7 @@ final class HumanSeat {
             }
             in.selectCard(attacker, null, null);       // which attacker the next blocker blocks
             if (!in.selectCard(blocker, null, null) || !combat.isBlocking(blocker, attacker)) {
-                return blocker.getName() + " can't block " + attacker.getName() + why(attacker, blocker);
+                return blocker.getName() + " can't block " + attacker.getName() + ": " + why(attacker, blocker, combat);
             }
         }
         final String errors = CombatUtil.validateBlocks(combat, me);
@@ -779,14 +782,43 @@ final class HumanSeat {
         return null;
     }
 
-    private static String why(final Card attacker, final Card blocker) {
+    /**
+     * Why `blocker` can't block `attacker` on its own: the reason after "X can't block Y: " - in a refusal here, and
+     * (0.15.0) in a blockers decision's "cant_block", where VisionSort's table says it before anything is sent
+     * (report #8, 0.3.2: the table paired Umbral Collar Zealot with a flying Emeria Angel, refused only at confirm).
+     * Forge says only whether, not why: the common reasons are named, anything else is the plain one.
+     */
+    private String why(final Card attacker, final Card blocker, final Combat combat) {
+        if (!CombatUtil.canBeBlocked(attacker, combat, me) || unblockable(attacker, blocker)) {
+            return attacker.getName() + " can't be blocked";      // Phantom Warrior, Rogue's Passage (report #9)
+        }
         if (attacker.hasKeyword(Keyword.FLYING) && !blocker.hasKeyword(Keyword.FLYING) && !blocker.hasKeyword(Keyword.REACH)) {
-            return ": " + attacker.getName() + " has flying";
+            return attacker.getName() + " has flying";
         }
         if (blocker.isTapped()) {
-            return ": " + blocker.getName() + " is tapped";
+            return blocker.getName() + " is tapped";
         }
-        return "";
+        return "the rules don't allow it";
+    }
+
+    /**
+     * Whether a "can't be blocked" ability stops this block: one of Forge's CantBlockBy abilities that applies to the
+     * attacker and doesn't say which blockers it's about (Phantom Warrior's own, Rogue's Passage's effect). Forge's
+     * own unblockable check (CombatUtil.canBeBlocked) asks with no blocker, which applyCantBlockByAbility always
+     * answers false on Forge 2.0.16 - seen in the pre-flight: Phantom Warrior came out as the plain reason.
+     */
+    private static boolean unblockable(final Card attacker, final Card blocker) {
+        final List<Card> sources = new ArrayList<>(List.of(attacker, blocker));
+        sources.addAll(attacker.getGame().getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES));
+        for (final Card c : sources) {
+            for (final StaticAbility st : c.getStaticAbilities()) {
+                if (st.checkConditions(StaticAbilityMode.CantBlockBy) && !st.hasParam("ValidBlocker")
+                        && StaticAbilityCantAttackBlock.applyCantBlockByAbility(st, attacker, blocker)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // --- building the decisions -------------------------------------------------------------------------------
@@ -1070,9 +1102,27 @@ final class HumanSeat {
                 able.add(c.getId());
             }
         }
+        // 0.15.0: the blocks each of them can't make on its own, with why - Forge's own pairwise rule (flying, reach,
+        // landwalk, protection, "can't be blocked"...), checked with none of your blocks made yet, as block() starts.
+        // What depends on the whole set of blocks (menace, "blocks each combat if able") stays with the confirm.
+        final JsonObject cant = new JsonObject();
+        for (final JsonElement b : able) {
+            final Card blocker = game.findById(b.getAsInt());
+            final JsonObject not = new JsonObject();
+            for (final JsonElement a : attackers) {
+                final Card attacker = game.findById(a.getAsInt());
+                if (!CombatUtil.canBlock(attacker, blocker, combat)) {
+                    not.addProperty(String.valueOf(attacker.getId()), why(attacker, blocker, combat));
+                }
+            }
+            if (not.size() > 0) {
+                cant.add(String.valueOf(blocker.getId()), not);
+            }
+        }
         final JsonObject f = new JsonObject();
         f.add("attackers", attackers);
         f.add("blockers", able);
+        f.add("cant_block", cant);
         send("blockers", "Declare blockers (or none)", f, in, List.of(), null, reuse);
     }
 
