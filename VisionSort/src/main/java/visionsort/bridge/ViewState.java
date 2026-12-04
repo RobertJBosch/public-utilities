@@ -19,10 +19,12 @@ import com.google.gson.JsonObject;
 
 import forge.card.CardStateName;
 import forge.card.CardTypeView;
+import forge.ai.ComputerUtilMana;
 import forge.card.MagicColor;
 import forge.game.Game;
 import forge.game.GameEntity;
 import forge.game.card.Card;
+import forge.game.card.CounterEnumType;
 import forge.game.card.CounterType;
 import forge.game.combat.Combat;
 import forge.game.keyword.Keyword;
@@ -40,10 +42,14 @@ import forge.item.IPaperCard;
  * protocol: visionsort/battle/play.py in VisionSort documents every field).
  *
  * Unlike StateSnapshot (the checksum model, which sees everything), this hides what the viewer
- * may not see: the other players' hands (unless the practice option shows them), every library
- * (only counts) and face-down cards the viewer doesn't control. Cards are identified by Forge's
+ * may not see: the other players' hands (unless the practice option shows them), libraries (counts,
+ * plus - 0.14.0 - the cards the viewer may see or play there: Courser of Kruphix's revealed top card,
+ * Future Sight's) and face-down cards the viewer doesn't control. Cards are identified by Forge's
  * card id, which stays with a card as it moves between zones; seats are positions in the game's
  * registered players.
+ *
+ * Everything here only reads the game (0.14.0's available mana included: Forge's AI asks the same of
+ * every player as it plays), so what a seat is shown never changes the game, its checksums or its replays.
  */
 final class ViewState {
     private static final ZoneType[] ZONES = {ZoneType.Hand, ZoneType.Battlefield, ZoneType.Graveyard,
@@ -83,6 +89,7 @@ final class ViewState {
                 }
                 own.add(zone(z), ids);
             }
+            own.add("library", library(seats, p, viewer, showHands, cards));
             zones.add(String.valueOf(seats.indexOf(p)), own);
         }
         final JsonArray stack = new JsonArray();
@@ -157,6 +164,71 @@ final class ViewState {
         o.add("commander_damage", cmd);
         o.addProperty("lost", p.hasLost());
         o.addProperty("lands_played", p.getLandsPlayedThisTurn());
+        final JsonObject counters = new JsonObject();       // poison has its own field
+        p.getCounters().entrySet().stream()
+                .filter(x -> x.getCount() > 0 && !x.getElement().is(CounterEnumType.POISON))
+                .sorted(java.util.Comparator.comparing(x -> x.getElement().getName()))
+                .forEach(x -> counters.addProperty(x.getElement().getName(), x.getCount()));
+        o.add("counters", counters);
+        o.add("can_make", canMake(p));
+        return o;
+    }
+
+    /**
+     * The library cards the viewer may see, top first, each added to cards with its "from_top" (0: the top): a
+     * card Forge lets the viewer look at (Courser of Kruphix, Future Sight and their kind reveal the top card to
+     * every player; Bolas's Citadel and Vizier of the Menagerie let you look at yours) or play from there. The whole
+     * library is walked: both checks are lookups in the card's own permissions, so even a 99-card library costs
+     * next to nothing, and no effect that allows a card deeper down is missed.
+     */
+    private static JsonArray library(final List<Player> seats, final Player p, final Player viewer,
+            final boolean showHands, final JsonArray cards) {
+        final JsonArray ids = new JsonArray();
+        int fromTop = 0;
+        for (final Card c : p.getCardsIn(ZoneType.Library)) {             // the top is first, as Forge draws
+            if (c.getView().canBeShownTo(viewer.getView()) || !c.mayPlay(viewer).isEmpty()) {
+                ids.add(c.getId());
+                final JsonObject o = card(seats, c, "library", viewer, showHands);
+                o.addProperty("from_top", fromTop);
+                cards.add(o);
+            }
+            fromTop++;
+        }
+        return ids;
+    }
+
+    /**
+     * The most mana a player could make now, beside their floating mana: {"total": n, "colors": "GU"}. The total
+     * is Forge's own estimate, the one its AI plays by (ComputerUtilMana.getAvailableManaEstimate: each source's
+     * best ability that can be activated now, so a tapped land or a summoning-sick creature doesn't count, net of
+     * what an ability costs), less the floating mana it also counts. The colors are what those abilities can make,
+     * in WUBRGC order ("any color" is all five): the most, not a plan - one source may make one color or another.
+     */
+    static JsonObject canMake(final Player p) {
+        final int total = ComputerUtilMana.getAvailableManaEstimate(p, true) - p.getManaPool().totalMana();
+        final boolean[] makes = new boolean[COLORS.length];
+        for (final ZoneType z : new ZoneType[] {ZoneType.Battlefield, ZoneType.Command}) {
+            for (final Card c : p.getCardsIn(z)) {
+                for (final SpellAbility ma : c.getManaAbilities()) {
+                    ma.setActivatingPlayer(p);                    // as the estimate does: whose ability it is now
+                    if (!ma.canPlay()) {
+                        continue;
+                    }
+                    for (int i = 0; i < COLORS.length; i++) {
+                        makes[i] |= ma.canProduce(COLORS[i]);
+                    }
+                }
+            }
+        }
+        final StringBuilder colors = new StringBuilder();
+        for (int i = 0; i < COLORS.length; i++) {
+            if (makes[i] && total > 0) {
+                colors.append(COLORS[i]);
+            }
+        }
+        final JsonObject o = new JsonObject();
+        o.addProperty("total", Math.max(0, total));
+        o.addProperty("colors", colors.toString());
         return o;
     }
 

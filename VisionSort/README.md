@@ -112,6 +112,13 @@ and talks to it over stdin / stdout.
 - 0.13.1: `"turns": true` on a `play` request announces each turn as it begins
   (`{"type":"turn","game":<the play's id>,"turn":7,"owner":"B"}`), so whoever sends a stop knows whose turn it will
   land on - a play game says nothing else until its result. Announcing changes nothing in the game.
+- 0.14.0: a game against you says more in its state, for VisionSort's play table. Each player has `"counters"`, their
+  counters other than poison by Forge's name (`{"Energy": 2}`). Each player has `"can_make"`: the most mana they could
+  make now from untapped sources (Forge's own estimate, the one its AI plays by, less any floating mana) and the
+  colors those sources can make, in WUBRGC order. Each seat's zones have `"library"`: the cards in that library the
+  viewer may look at or play (Courser of Kruphix's or Future Sight's revealed top card, Bolas's Citadel's), each
+  in `cards` with its `"from_top"` (0: the top). All of it only reads the game: seeds, checksums and replays are
+  unchanged.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
@@ -190,6 +197,16 @@ The stop has no reply of its own: the game's result says it was stopped, on whic
 ```
 
 A stop for a game that isn't running (it has just ended) is ignored.
+
+A game against you (`play_human`) sends each decision with the game as you may see it (`ViewState`). From a real
+one, with Courser of Kruphix in play: your player (`counters` and `can_make` from 0.14.0), and the card on top of your
+library, which every player may see.
+
+```
+{"seat":0,"name":"You","human":true,"life":20,"poison":0,"library":51,"hand":4,"mana":{},"commander_damage":{},"lost":false,"lands_played":1,"counters":{"Energy":1},"can_make":{"total":1,"colors":"WUBRGC"}}
+"zones":{"0":{"hand":[47,48,21,55],"battlefield":[16,14,2,35,57],"graveyard":[],"exile":[],"command":[],"library":[12]},...}
+{"id":12,"owner":0,"zone":"library","name":"Aether Hub","set":"M3C","number":"317","controller":0,"tapped":false,"types":["Land"],"cost":"","text":"...","damage":0,"token":false,"face_down":false,"commander":false,"counters":{},"attached_to":null,"keywords":[],"from_top":0}
+```
 
 A bad request gets `{"type":"error","message":...}` and the bridge carries on. A reply with
 `"restart_required": true` (a game that wouldn't stop, or the JVM out of memory) is the last
