@@ -169,14 +169,14 @@ public final class DecisionHook {
                 final LookaheadRepeats.Override o = repeats.note(controller.getAi().getLastFlatMonteCarloResult(),
                         aiChoice, game.getPhaseHandler().getTurn());
                 if (o != null && o.nth() > 1) {
-                    final Object lookaheadChoice = aiChoice;
+                    final String lookaheadPlay = first(aiChoice);   // before the re-ask, which may clear its targets
                     game.AI_FLAT_MONTE_CARLO = false;
                     try {
                         aiChoice = forge.get();
                     } finally {
                         game.AI_FLAT_MONTE_CARLO = lookahead;
                     }
-                    reasked = reasked(game, o, lookaheadChoice, aiChoice);
+                    reasked = reasked(game, o, lookaheadPlay, aiChoice);
                 }
             }
         } catch (RuntimeException | Error e) {
@@ -239,10 +239,9 @@ public final class DecisionHook {
      * against a person included - they keep no decision log), the game's list of re-asks ("reasks" / "reasked" in
      * the result and in "ended"), and the decision log's mark (returned).
      */
-    private JsonObject reasked(final Game game, final LookaheadRepeats.Override o, final Object lookaheadChoice,
+    private JsonObject reasked(final Game game, final LookaheadRepeats.Override o, final String play,
             final Object ordinary) {
         final PhaseHandler ph = game.getPhaseHandler();
-        final String play = first(lookaheadChoice);
         final String instead = first(ordinary);
         final JsonObject r = new JsonObject();
         r.addProperty("seat", seat);
