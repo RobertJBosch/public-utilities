@@ -1043,9 +1043,21 @@ final class HumanSeat {
      *
      * Looking leaves the game as it was: this runs inside the caller's GameIds mark (copies' numbers are put back), and
      * asking sets each ability's activating player to you (getAllPossibleAbilities) - on another player's card a change
-     * the game never had before, which the AI could read: every one is put back (activators / putBack).
+     * the game never had before, which the AI could read: every one is put back (activators / putBack). So is the
+     * game's timestamp counter, which the state checksum includes: asking can work out a cost, and that takes
+     * timestamps (as in Affordable) - seen 2026-12-05, a Default 1v1 recorded on 0.15.0 parted at answer 75 on the
+     * first build, its state the same but for the counter (441 against 444, all three taken by this pass).
      */
     private void otherCards(final Set<Integer> asked, final List<Object> sas, final JsonArray actions) {
+        final long timestamp = game.getTimestamp();
+        try {
+            askOthers(asked, sas, actions);
+        } finally {
+            game.dangerouslySetTimestamp(timestamp);
+        }
+    }
+
+    private void askOthers(final Set<Integer> asked, final List<Object> sas, final JsonArray actions) {
         final List<String> said = new ArrayList<>();
         final int from = Math.max(0, seats.indexOf(me));
         for (int s = 0; s < seats.size(); s++) {
