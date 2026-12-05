@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -46,6 +47,7 @@ import forge.game.player.DelayedReveal;
 import forge.game.player.IHasIcon;
 import forge.game.player.Player;
 import forge.game.player.PlayerView;
+import forge.game.spellability.AbilitySub;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.spellability.SpellAbilityView;
@@ -110,6 +112,9 @@ final class HumanSeat {
 
     private static final ZoneType[] ACTION_ZONES = {ZoneType.Hand, ZoneType.Battlefield, ZoneType.Command,
             ZoneType.Graveyard, ZoneType.Exile};
+    /** The fourth pass's walk (0.16.0, otherCards): each player's zones in this order. */
+    private static final ZoneType[] OTHER_ZONES = {ZoneType.Battlefield, ZoneType.Graveyard, ZoneType.Exile,
+            ZoneType.Command, ZoneType.Library, ZoneType.Hand};
     private static final ZoneType[] MANA_ZONES = {ZoneType.Hand, ZoneType.Battlefield, ZoneType.Graveyard,
             ZoneType.Exile, ZoneType.Command};
     private static final JsonObject ABORTED = new JsonObject();
@@ -126,6 +131,7 @@ final class HumanSeat {
     private static final int NAME_LIST_MAX = 60;
     private static final Field CONFIRM_CARD;
     private static final Field CONFIRM_SA;
+    private static final Field ACTIVATING_PLAYER;
     static {
         try {
             IS_FINISHED = InputBase.class.getDeclaredMethod("isFinished");
@@ -146,6 +152,8 @@ final class HumanSeat {
             CONFIRM_CARD.setAccessible(true);
             CONFIRM_SA = InputConfirm.class.getDeclaredField("sa");
             CONFIRM_SA.setAccessible(true);
+            ACTIVATING_PLAYER = SpellAbility.class.getDeclaredField("activatingPlayer");
+            ACTIVATING_PLAYER.setAccessible(true);
         } catch (ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);   // a Forge version whose inputs changed: the bridge can't seat a human
         }
@@ -613,7 +621,9 @@ final class HumanSeat {
                 if (i < 0 || i >= p.options().size()) {
                     return "There's no action " + i;
                 }
-                return in.selectAbility((SpellAbility) p.options().get(i)) ? null : "Forge won't play that now";
+                final Object o = p.options().get(i);
+                final SpellAbility sa = o instanceof Reask r ? reask(r) : (SpellAbility) o;
+                return sa != null && in.selectAbility(sa) ? null : "Forge won't play that now";
             }
             case "pay_mana" -> {
                 if (a.has("auto")) {
@@ -837,6 +847,16 @@ final class HumanSeat {
      * leaving it out - report #4's other half: Deathbringer Thoctar's "Remove a +1/+1 counter" through Mairsil,
      * which had none, just wasn't there. Not a plain "{T}: Add" Forge won't allow (a tapped land, a summoning-sick
      * mana creature: every one would be listed).
+     *
+     * Then (0.16.0, offer-every-play) a fourth pass: every other card you may see or may play, whoever owns it and
+     * wherever it is (otherCards). Report #11 (0.3.4): Ragavan, Nimble Pilferer exiled the opponent's Rose, Cutthroat
+     * Raider and let the tester cast it, and it was never offered - the three passes ask only your own zones, and each
+     * zone they ask was added after a player lost a play (0.12.0, 0.14.0). The fourth pass takes Forge's own rule
+     * instead of a zone list (ViewState.library's: canBeShownTo or mayPlay), so an opponent's exile or graveyard
+     * (Hostage Taker, Mnemonic Betrayal, Havengul Lich), a revealed hand (Sen Triplets), a card deeper in a library and
+     * an "any player may activate" ability come with it. It is appended, so every earlier action keeps its number, and
+     * it only looks: inside the same GameIds mark, with every asked ability's activating player put back. Its entries
+     * are re-asked when picked (Reask).
      */
     private void priority(final Input in, final int reuse) {
         final List<Object> sas = new ArrayList<>();
@@ -889,6 +909,11 @@ final class HumanSeat {
                     }
                 }
             }
+            final Set<Integer> asked = new HashSet<>();
+            for (final Map.Entry<Card, ZoneType> e : cards) {
+                asked.add(e.getKey().getId());
+            }
+            otherCards(asked, sas, actions);
         } finally {
             if (ids != null) {
                 GameIds.restore(ids);
@@ -927,28 +952,32 @@ final class HumanSeat {
 
     private void addAction(final Card c, final ZoneType z, final SpellAbility sa, final long spells, final String whyNot,
             final List<Object> sas, final JsonArray actions) {
+        addAction(c, z, me, c.getName(), sa, spells, whyNot, sa, sas, actions);
+    }
+
+    /**
+     * One action. whose: the player whose zone the card is in (their name is in "where" when it isn't you); name: the
+     * card as you may see it ("a face-down card" when Forge lets you play it unseen); option: what an answer picking it
+     * plays (the ability, or a Reask).
+     */
+    private void addAction(final Card c, final ZoneType z, final Player whose, final String name, final SpellAbility sa,
+            final long spells, final String whyNot, final Object option, final List<Object> sas, final JsonArray actions) {
         final JsonObject a = new JsonObject();
-        final String where = switch (z) {
-            case Command -> " from the command zone";
-            case Graveyard -> " from your graveyard";
-            case Exile -> " from exile";
-            case Library -> " from the top of your library";
-            default -> "";
-        };
+        final String where = where(c, z, whose);
         String label;
         String kind;
         if (sa.isLandAbility()) {
-            label = "Play " + c.getName() + where;
+            label = "Play " + name + where;
             kind = "land";
         } else if (sa.isManaAbility()) {
-            label = c.getName() + ": " + clean(sa.toString());
+            label = name + ": " + clean(sa.toString());
             kind = "mana";
             a.addProperty("tap_only", onlyTaps(sa));
         } else if (sa.isSpell()) {
-            label = "Cast " + c.getName() + where + (spells > 1 ? " - " + clean(sa.toString()) : "");
-            kind = z == ZoneType.Command ? "commander" : "spell";
+            label = "Cast " + name + where + (spells > 1 ? " - " + clean(sa.toString()) : "");
+            kind = z == ZoneType.Command && whose == me ? "commander" : "spell";
         } else {
-            label = c.getName() + ": " + clean(sa.toString());
+            label = name + ": " + clean(sa.toString());
             kind = "ability";
         }
         a.addProperty("label", label);
@@ -966,7 +995,174 @@ final class HumanSeat {
             a.addProperty("why", whyNot);
         }
         actions.add(a);
-        sas.add(sa);
+        sas.add(option);
+    }
+
+    /**
+     * Where an action's card is, in its label. Your own cards say what they said before 0.16.0 ("from your graveyard",
+     * "from exile", "from the top of your library": saves' logs and VisionSort's tests show them); another player's
+     * say whose: "from Caesar, Legion's Emperor's exile". A card on a battlefield says nothing - it's on the board, a
+     * click on it.
+     */
+    private String where(final Card c, final ZoneType z, final Player whose) {
+        final boolean top = z == ZoneType.Library && !whose.getCardsIn(ZoneType.Library).isEmpty()
+                && whose.getCardsIn(ZoneType.Library).getFirst() == c;
+        if (whose == me) {
+            return switch (z) {
+                case Command -> " from the command zone";
+                case Graveyard -> " from your graveyard";
+                case Exile -> " from exile";
+                case Library -> top ? " from the top of your library" : " from your library";
+                default -> "";
+            };
+        }
+        final String theirs = whose.getName() + "'s";
+        return switch (z) {
+            case Command -> " from " + theirs + " command zone";
+            case Graveyard -> " from " + theirs + " graveyard";
+            case Exile -> " from " + theirs + " exile";
+            case Library -> top ? " from the top of " + theirs + " library" : " from " + theirs + " library";
+            case Hand -> " from " + theirs + " hand";
+            default -> "";
+        };
+    }
+
+    /** A fourth-pass action: its card, as you may see it and where (for the log), and the ability's key - see reask. */
+    private record Reask(Card card, String name, String where, String key) {}
+
+    /**
+     * The fourth pass (0.16.0): every card today's three passes didn't ask that Forge lets you see or play - players
+     * in seat order from you, each one's OTHER_ZONES in Forge's own order. Its playable abilities are listed as pass 0
+     * lists yours; "can't do now" ones only for a card Forge gave you a may-play permission on (Rose in exile while
+     * Ragavan's effect lasts), or every ability of every opponent's permanent would fill "Show N you can't play".
+     *
+     * Hidden cards stay hidden: a card is asked only if Forge lets you see or play it, so an opponent's hand, a face-down
+     * card you may not look at and an unrevealed library are never asked, and a card you may play unseen is "a
+     * face-down card". VisionSort's practice "AI's hand shown" is its own flag, not Forge's visibility, so the list is
+     * the same with it - and a replay gets the same list whatever was shown.
+     *
+     * Looking leaves the game as it was: this runs inside the caller's GameIds mark (copies' numbers are put back), and
+     * asking sets each ability's activating player to you (getAllPossibleAbilities) - on another player's card a change
+     * the game never had before, which the AI could read: every one is put back (activators / putBack).
+     */
+    private void otherCards(final Set<Integer> asked, final List<Object> sas, final JsonArray actions) {
+        final List<String> said = new ArrayList<>();
+        final int from = Math.max(0, seats.indexOf(me));
+        for (int s = 0; s < seats.size(); s++) {
+            final Player p = seats.get((from + s) % seats.size());
+            for (final ZoneType z : OTHER_ZONES) {
+                for (final Card c : p.getCardsIn(z)) {
+                    if (!asked.add(c.getId())) {
+                        continue;
+                    }
+                    final boolean mayPlay = !c.mayPlay(me).isEmpty();
+                    final boolean seen = c.getView().canBeShownTo(me.getView());
+                    if (!mayPlay && !seen) {
+                        continue;
+                    }
+                    final String name = seen ? c.getName() : "a face-down card";
+                    final String place = (p == me ? "your " : p.getName() + "'s ") + zoneWord(z);
+                    final Map<SpellAbility, Player> activators = activators(c);
+                    try {
+                        // one entry per key: a card two effects let you cast (Havengul Lich activated twice on it) has
+                        // the same spell twice, and a pick is re-asked by key anyway
+                        final Set<String> listed = new HashSet<>();
+                        final List<SpellAbility> all = new ArrayList<>();
+                        for (final SpellAbility sa : c.getAllPossibleAbilities(me, true)) {
+                            if (listed.add(key(sa))) {
+                                all.add(sa);
+                            }
+                        }
+                        final long spells = all.stream().filter(SpellAbility::isSpell).count();
+                        for (final SpellAbility sa : all) {
+                            addAction(c, z, p, name, sa, spells, null, new Reask(c, name, place, key(sa)), sas, actions);
+                            said.add(name + " (" + place + ") - " + verb(sa));
+                        }
+                        if (mayPlay) {
+                            for (final SpellAbility sa : c.getAllPossibleAbilities(me, false)) {
+                                if (listed.add(key(sa)) && !(sa.isManaAbility() && onlyTaps(sa))) {
+                                    final String why = whyNot(c, sa);
+                                    addAction(c, z, p, name, sa, spells, why, new Reask(c, name, place, key(sa)), sas, actions);
+                                    said.add(name + " (" + place + ") - " + verb(sa) + ", can't now: " + why);
+                                }
+                            }
+                        }
+                    } finally {
+                        putBack(activators);
+                    }
+                }
+            }
+        }
+        if (!said.isEmpty()) {
+            System.err.println("VisionSort priority: offered from other players' cards: " + String.join("; ", said));
+        }
+    }
+
+    private static String zoneWord(final ZoneType z) {
+        return z == ZoneType.Command ? "command zone" : z.name().toLowerCase(Locale.ROOT);
+    }
+
+    private static String verb(final SpellAbility sa) {
+        return sa.isLandAbility() ? "play" : sa.isSpell() ? "cast" : "activate";
+    }
+
+    /** Every ability a card holds (all its states, their sub-abilities) with its activating player, to put back. */
+    private static Map<SpellAbility, Player> activators(final Card c) {
+        final Map<SpellAbility, Player> out = new IdentityHashMap<>();
+        for (final SpellAbility sa : c.getAllSpellAbilities()) {
+            walk(sa, out);
+        }
+        for (final CardStateName s : c.getStates()) {
+            for (final SpellAbility sa : c.getState(s).getSpellAbilities()) {
+                walk(sa, out);
+            }
+        }
+        return out;
+    }
+
+    private static void walk(final SpellAbility sa, final Map<SpellAbility, Player> out) {
+        if (sa == null || out.containsKey(sa)) {
+            return;
+        }
+        out.put(sa, sa.getActivatingPlayer());
+        walk(sa.getSubAbility(), out);
+        for (final SpellAbility a : sa.getAdditionalAbilities().values()) {
+            walk(a, out);
+        }
+        for (final List<AbilitySub> list : sa.getAdditionalAbilityLists().values()) {
+            for (final AbilitySub a : list) {
+                walk(a, out);
+            }
+        }
+    }
+
+    /** Each ability's activating player as it was - set directly: setActivatingPlayer passes one on to sub-abilities. */
+    private static void putBack(final Map<SpellAbility, Player> activators) {
+        try {
+            for (final Map.Entry<SpellAbility, Player> e : activators.entrySet()) {
+                ACTIVATING_PLAYER.set(e.getKey(), e.getValue());
+            }
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The ability a fourth-pass action stands for, asked again now. The one listed was made inside the GameIds mark,
+     * so its number is handed out again after it, and SpellAbility.equals (by number) would take it for the next new
+     * ability Forge makes; asked again outside the mark, it takes its numbers as any play does. Told apart by key (text
+     * and cost), as pass 2 tells abilities apart. Only a new entry is ever re-asked, which no game before 0.16.0 picked,
+     * so older games replay as they were. None matching: refused, and logged.
+     */
+    private SpellAbility reask(final Reask r) {
+        for (final SpellAbility sa : r.card().getAllPossibleAbilities(me, true)) {
+            if (key(sa).equals(r.key())) {
+                return sa;
+            }
+        }
+        System.err.println("VisionSort priority: " + r.name() + " (" + r.where() + ") no longer offers "
+                + r.key() + " - refused");
+        return null;
     }
 
     private String priorityPrompt() {
