@@ -41,7 +41,10 @@ import forge.game.player.Player;
  *  - forces who plays first, if asked: Forge flips for it, then asks the winner's
  *    chooseStartingPlayer; the hook lets the AI answer (so the game's random numbers stay the
  *    same) and then names the requested seat;
- *  - ends a play game that was asked to stop, at the decision where it should end (StopRequest).
+ *  - ends a play game that was asked to stop, at the decision where it should end (StopRequest);
+ *  - with look-ahead on, asks Forge again with it off when the look-ahead overrules the AI's ordinary judgment
+ *    with the same play a second time in a turn (LookaheadRepeats, 0.16.0): its loops (Lightning Greaves moved
+ *    back and forth hundreds of times a turn) end there. Seats without look-ahead never get that far.
  */
 public final class DecisionHook {
     private final String seat;
@@ -54,6 +57,7 @@ public final class DecisionHook {
     private final String firstSeat;       // who plays first, or null for Forge's coin flip
     private int depth;
     private String topDecision = "";
+    private final LookaheadRepeats repeats = new LookaheadRepeats();   // this turn's look-ahead overrides (0.16.0)
     private TopListener listener;      // a play game: show the table that the AI is thinking
 
     /** Told when one of this seat's real top-level decisions starts, before the AI decides. */
@@ -154,9 +158,27 @@ public final class DecisionHook {
         final Player ai = controller.getPlayer();
         final List<Card> shown = top && peek.any() ? peek.show(game, ai) : List.of();
         depth++;
-        final Object aiChoice;
+        Object aiChoice;
+        JsonObject reasked = null;
         try {
             aiChoice = forge.get();
+            if (top && lookahead && decision.equals("chooseSpellAbilityToPlay")) {
+                // the look-ahead overruling its ordinary judgment with the same play again this turn: ask Forge's
+                // ordinary AI instead, for this decision only (LookaheadRepeats); still inside this decision, so
+                // what the AI asks itself meanwhile is nested and a peek still shows
+                final LookaheadRepeats.Override o = repeats.note(controller.getAi().getLastFlatMonteCarloResult(),
+                        aiChoice, game.getPhaseHandler().getTurn());
+                if (o != null && o.nth() > 1) {
+                    final Object lookaheadChoice = aiChoice;
+                    game.AI_FLAT_MONTE_CARLO = false;
+                    try {
+                        aiChoice = forge.get();
+                    } finally {
+                        game.AI_FLAT_MONTE_CARLO = lookahead;
+                    }
+                    reasked = reasked(game, o, lookaheadChoice, aiChoice);
+                }
+            }
         } catch (RuntimeException | Error e) {
             if (keepLog) {
                 entry.addProperty("interrupted", e.getClass().getSimpleName());   // a stop, or a Forge failure
@@ -196,6 +218,9 @@ public final class DecisionHook {
 
         if (keepLog) {
             entry.add("args", Describe.args(args));
+            if (reasked != null) {
+                entry.add("reasked", reasked);    // "chosen" below is the ordinary AI's answer
+            }
             entry.add("chosen", changedBy == null ? wanted : describeChoice(decision, args, chosen));
             if (changedBy != null) {
                 entry.add("ai_wanted", wanted);
@@ -207,6 +232,41 @@ public final class DecisionHook {
             facts.passed(ai);           // a pass: in its own main phase 2, the end of what it chose to do
         }
         return chosen;
+    }
+
+    /**
+     * A re-ask, told everywhere a report or survey looks: one stderr line (the bridge's log, for every game, games
+     * against a person included - they keep no decision log), the game's list of re-asks ("reasks" / "reasked" in
+     * the result and in "ended"), and the decision log's mark (returned).
+     */
+    private JsonObject reasked(final Game game, final LookaheadRepeats.Override o, final Object lookaheadChoice,
+            final Object ordinary) {
+        final PhaseHandler ph = game.getPhaseHandler();
+        final String play = first(lookaheadChoice);
+        final String instead = first(ordinary);
+        final JsonObject r = new JsonObject();
+        r.addProperty("seat", seat);
+        r.addProperty("turn", ph.getTurn());
+        r.addProperty("phase", String.valueOf(ph.getPhase()));
+        r.addProperty("play", play);
+        r.addProperty("reason", o.reason());
+        r.addProperty("nth", o.nth());
+        r.addProperty("key", o.key());
+        r.addProperty("instead", instead);
+        counts.reasked(seat, r);
+        System.err.println("look-ahead repeat: " + seat + ", turn " + ph.getTurn() + " " + ph.getPhase() + ", " + play
+                + " (" + o.reason() + ", " + LookaheadRepeats.ordinal(o.nth()) + " this turn); without look-ahead: "
+                + instead);
+        return r;
+    }
+
+    /** A chooseSpellAbilityToPlay answer in a line: its first play, or "pass". */
+    private static String first(final Object answer) {
+        if (answer instanceof List<?> l && !l.isEmpty()) {
+            final JsonElement d = Describe.of(l.get(0));
+            return d.isJsonPrimitive() ? d.getAsString() : d.toString();
+        }
+        return "pass";
     }
 
     /** Void decisions (attackers, blockers) record their effect: the combat after them. */

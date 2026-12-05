@@ -111,6 +111,7 @@ final class HumanGame {
     private int timeoutS;
     private volatile boolean timedOut;            // a watched game ended at its time limit
     private Facts facts;                          // "facts": true - the AI seats' facts, sent with "ended"
+    private final DecisionCounts counts = new DecisionCounts();   // with "ended": the look-ahead's re-asks (0.16.0)
     private boolean showAll;                      // watching: every hand shown
     private volatile HumanSeat seat;              // null when watching
     private volatile Player forced;
@@ -174,7 +175,6 @@ final class HumanGame {
         rules.setAppliedVariants(EnumSet.of(type));
         final List<RegisteredPlayer> players = new ArrayList<>();
         final Set<String> names = new HashSet<>();
-        final DecisionCounts counts = new DecisionCounts();
         final GameRecorder recorder = new GameRecorder(GameRecorder.Mode.NONE, -1);
         final String gameTag = "play" + id;
         // the blunder survey's facts for the AI seats (Facts), in "ended": a game sent for review carries them
@@ -372,6 +372,7 @@ final class HumanGame {
         if (facts != null) {
             m.add("facts", facts.toJson());
         }
+        counts.addReasks(m);
         send("ended", m);
     }
 

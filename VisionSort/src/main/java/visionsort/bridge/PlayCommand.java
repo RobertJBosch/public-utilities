@@ -52,6 +52,7 @@ import forge.util.MyRandom;
  * -> {"type":"result", "id":1, "seed":101, "repeatable":true, "ms":5644, "draw":false,
  *     "winner":"...", "turns":8, "end_reason":"AllOpponentsLost", "deck_sizes":[100,100],
  *     "decision_counts":{"<seat>":{"<decision>":[made, changed], ...}, ...},
+ *     "reasks":{"<seat>":n, ...}, "reasked":[{"seat", "turn", "phase", "play", "reason", "nth", "key", "instead"}, ...],
  *     "record":{...}, "log":[...], "decisions":[...], "facts":{...}}
  *
  * A seat's skill: "profile" (one of Forge's; default Default), "settings" (overrides of Forge's AI
@@ -302,6 +303,7 @@ final class PlayCommand {
         recorder.writeTo(reply, game);
         reply.add("deck_sizes", sizes);
         reply.add("decision_counts", counts.toJson());
+        counts.addReasks(reply);                 // 0.16.0: the look-ahead's re-asks (LookaheadRepeats)
         if (facts != null) {
             reply.add("facts", facts.toJson());
         }

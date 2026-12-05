@@ -127,6 +127,27 @@ and talks to it over stdin / stdout.
   still checked when the blocks are answered, as before. A refusal of a block now always gives its reason. A
   `play_human` request without stops stops at your declare-blockers step too (`"mine": ["main1", "blockers",
   "main2"]`). All of it only reads the game: seeds, checksums and replays are unchanged.
+- 0.16.0: the look-ahead no longer goes in circles (`LookaheadRepeats`). Forge 2.0.16's look-ahead keeps no state
+  between decisions, so a position it misjudges gets the same answer every time: it moved Lightning Greaves back and
+  forth hundreds of times in one main phase, and chose a planeswalker ability with no legal target 131 times in a
+  row, until its turn budget ran out. Now, when a seat with look-ahead lets it overrule the AI's ordinary judgment
+  with the same play (the same card and ability) a second time in a turn, the bridge asks Forge again for that one
+  decision with the look-ahead off and plays that answer: Forge's ordinary AI, which has the loop defenses. Every
+  other decision keeps the look-ahead; seats without look-ahead, and your own seat, are never touched, so their
+  games are unchanged checksum for checksum. Each re-ask is told three ways: a line in stderr for every game
+  (`look-ahead repeat: <seat>, turn 13 MAIN1, Lightning Greaves#57: Equip {0} -> Tannuk#60 (override, 2nd this
+  turn); without look-ahead: pass`), `"reasks": {"<seat>": n}` and `"reasked": [{seat, turn, phase, play, reason,
+  nth, key, instead}]` in a `play` result and in a game's `"ended"`, and a `"reasked"` mark on the decision in the
+  decision log (`"chosen"` is then the ordinary AI's answer). The memory comes only from the game's decisions, so
+  games replay exactly on 0.16.0; a game kept on an earlier bridge where the look-ahead repeated an override parts
+  at that decision and goes on live (and says so), as any replay that parts does.
+
+  It relies on these members of Forge's AI: `AiController.getLastFlatMonteCarloResult()`,
+  `FlatMonteCarloPicker.Result` (`choice`, `hold`, `decidedByRollouts`, `reason`), the reasons `override`,
+  `target-override` and `wins`, `Game.AI_FLAT_MONTE_CARLO`, and the last result not being reset when Forge answers
+  without a look-ahead (hence the check that the result is this decision's own answer). A removed member fails the
+  build; a renamed reason or a changed result would quietly stop the re-asks. So after upgrading Forge, run
+  VisionSort's real-Forge Greaves case and the blunder survey's loop seeds (VisionSort's docs/BATTLE.md) before using it.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:

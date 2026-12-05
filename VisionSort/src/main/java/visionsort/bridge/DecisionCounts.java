@@ -11,11 +11,17 @@ package visionsort.bridge;
 import java.util.Map;
 import java.util.TreeMap;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
-/** Per seat: how many decisions of each kind it made, and how many its policy changed. Always kept. */
+/**
+ * Per seat: how many decisions of each kind it made, and how many its policy changed. Always kept.
+ * Also the game's look-ahead re-asks (0.16.0, LookaheadRepeats), in order, for every game: a game against a person
+ * keeps no decision log, and its "ended" must still say what was re-asked.
+ */
 final class DecisionCounts {
     private final Map<String, Map<String, int[]>> bySeat = new TreeMap<>();
+    private final JsonArray reasked = new JsonArray();
 
     void count(final String seat, final String decision, final boolean changed) {
         final int[] c = bySeat.computeIfAbsent(seat, s -> new TreeMap<>()).computeIfAbsent(decision, d -> new int[2]);
@@ -25,13 +31,18 @@ final class DecisionCounts {
         }
     }
 
+    void reasked(final String seat, final JsonObject reask) {
+        bySeat.computeIfAbsent(seat, s -> new TreeMap<>());
+        reasked.add(reask);
+    }
+
     /** {"seat": {"decision": [made, changed], ...}, ...} */
     JsonObject toJson() {
         final JsonObject out = new JsonObject();
         bySeat.forEach((seat, decisions) -> {
             final JsonObject o = new JsonObject();
             decisions.forEach((d, c) -> {
-                final com.google.gson.JsonArray a = new com.google.gson.JsonArray();
+                final JsonArray a = new JsonArray();
                 a.add(c[0]);
                 a.add(c[1]);
                 o.add(d, a);
@@ -39,5 +50,27 @@ final class DecisionCounts {
             out.add(seat, o);
         });
         return out;
+    }
+
+    /** "reasks": {"seat": how many of its decisions were re-asked, ...}, every AI seat (0 included). */
+    JsonObject reasksJson() {
+        final JsonObject out = new JsonObject();
+        bySeat.keySet().forEach(seat -> out.addProperty(seat, 0));
+        reasked.forEach(r -> {
+            final String seat = r.getAsJsonObject().get("seat").getAsString();
+            out.addProperty(seat, out.get(seat).getAsInt() + 1);
+        });
+        return out;
+    }
+
+    /** "reasked": each re-ask, in order: {seat, turn, phase, play, reason, nth, key, instead}. */
+    JsonArray reaskedJson() {
+        return reasked.deepCopy();
+    }
+
+    /** Both, in a reply: the play result or a game's "ended". */
+    void addReasks(final JsonObject reply) {
+        reply.add("reasks", reasksJson());
+        reply.add("reasked", reaskedJson());
     }
 }
