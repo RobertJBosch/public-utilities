@@ -1047,6 +1047,12 @@ final class HumanSeat {
      * game's timestamp counter, which the state checksum includes: asking can work out a cost, and that takes
      * timestamps (as in Affordable) - seen 2026-12-05, a Default 1v1 recorded on 0.15.0 parted at answer 75 on the
      * first build, its state the same but for the counter (441 against 444, all three taken by this pass).
+     *
+     * Only a card you could play is asked at all, by Forge's own permissions: one with a may-play permission for you
+     * (Card.mayPlay: Ragavan's, Hostage Taker's, Mnemonic Betrayal's, Havengul Lich's, a revealed hand's), or with an
+     * ability whose activator restriction isn't only its controller ("Activator$ Player", "any player may
+     * activate"). Asking every card you could see took 5.0 ms at the median, 13.8 ms at the 95th percentile and up to
+     * 61 ms a priority over three four-seat Hardest games (1,073 priorities; the budget was 5 ms and 50 ms).
      */
     private void otherCards(final Set<Integer> asked, final List<Object> sas, final JsonArray actions) {
         final long timestamp = game.getTimestamp();
@@ -1055,6 +1061,17 @@ final class HumanSeat {
         } finally {
             game.dangerouslySetTimestamp(timestamp);
         }
+    }
+
+    /** An ability on it that someone other than its controller may activate (its restriction's Activator isn't "You"). */
+    private static boolean othersMayActivate(final Card c) {
+        for (final SpellAbility sa : c.getSpellAbilities()) {
+            final String who = sa.getRestrictions() == null ? null : sa.getRestrictions().getActivator();
+            if (who != null && !"You".equals(who)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void askOthers(final Set<Integer> asked, final List<Object> sas, final JsonArray actions) {
@@ -1068,6 +1085,9 @@ final class HumanSeat {
                         continue;
                     }
                     final boolean mayPlay = !c.mayPlay(me).isEmpty();
+                    if (!mayPlay && !othersMayActivate(c)) {
+                        continue;                     // Forge's own permissions first: nothing here you could play
+                    }
                     final boolean seen = c.getView().canBeShownTo(me.getView());
                     if (!mayPlay && !seen) {
                         continue;
