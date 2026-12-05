@@ -129,9 +129,9 @@ and talks to it over stdin / stdout.
   "main2"]`). All of it only reads the game: seeds, checksums and replays are unchanged.
 - 0.16.0, every play Forge allows (VisionSort's report #11: Ragavan, Nimble Pilferer exiled an opponent's Rose,
   Cutthroat Raider that the human player could then cast, and it was never offered). A priority decision's actions
-  now include the plays on any card Forge lets you play or that you may see, in any player's battlefield, graveyard,
-  exile, command zone, library or hand - Mnemonic Betrayal's graveyards, Havengul Lich's target, a card exiled face
-  down for you. They come after the actions listed before, which keep their numbers and labels, and say where they
+  now include the plays on other players' cards that Forge lets you make - a may-play permission for you, or an
+  ability any player may activate on a card you can see - in any player's battlefield, graveyard, exile, command
+  zone, library or hand: Mnemonic Betrayal's graveyards, Havengul Lich's target, a card exiled face down for you. They come after the actions listed before, which keep their numbers and labels, and say where they
   are: "Cast Rose, Cutthroat Raider from Caesar, Legion's Emperor's exile", "... from the top of Isamaru's
   library"; a card you may play but not look at is "a face-down card". One you can't make now is listed with
   `"playable": false` and why, as before. Hidden cards stay hidden: a card in an opponent's hand or library that you
