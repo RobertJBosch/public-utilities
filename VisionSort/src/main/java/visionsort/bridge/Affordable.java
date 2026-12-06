@@ -205,6 +205,13 @@ final class Affordable {
         if (me.hasKeyword("PayLifeInsteadOf:B")) {
             return true;
         }
+        // a may-play that lets you spend mana as though it were any type or color (0.16.0: Mnemonic Betrayal's cards in
+        // an opponent's exile): Forge's check ignores it, and the count above would prove a castable Bears unpayable
+        for (final forge.game.card.CardPlayOption o : host.mayPlay(me)) {
+            if (o.isIgnoreManaCostType() || o.isIgnoreManaCostColor()) {
+                return true;
+            }
+        }
         final Game game = me.getGame();
         for (final Card c : game.getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
             for (final Trigger t : c.getTriggers()) {
