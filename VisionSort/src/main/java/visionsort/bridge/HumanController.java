@@ -12,18 +12,24 @@ import forge.LobbyPlayer;
 import forge.game.Game;
 import forge.game.card.Card;
 import forge.game.card.CardCollection;
+import forge.game.cost.Cost;
 import forge.game.player.Player;
+import forge.game.spellability.SpellAbility;
 import forge.game.zone.ZoneType;
 import forge.player.LobbyPlayerHuman;
 import forge.player.PlayerControllerHuman;
+import forge.util.collect.FCollectionView;
 
 /**
- * Forge's human player with VisionSort's two setup options:
+ * Forge's human player with VisionSort's two setup options, and its taxes marked:
  *  - who plays first, when the game names a seat: Forge flips for it and asks the winner; if that's
  *    you, the named seat is returned without asking (an AI winner is handled by DecisionHook);
  *  - the practice option of redrawing your opening hand for free, before any mulligan: the hand goes
  *    back, the library is shuffled and the same number drawn, then the keep / mulligan question comes
  *    again. On the game thread, as Forge's own Serum Powder redraw is.
+ *  - "unless that player pays" taxes (payCostToPreventEffect: Rhystic Study, Mana Leak, cumulative upkeep...): Forge
+ *    asks them as it always does, and every decision it sends meanwhile carries the tax (Taxes.describe) as "unless",
+ *    so VisionSort can word the question and keep a "Don't pay for the rest of the game". Nothing is answered here.
  */
 final class HumanController extends PlayerControllerHuman {
     private final HumanGame owner;
@@ -55,6 +61,36 @@ final class HumanController extends PlayerControllerHuman {
             me.shuffle(null);
             me.drawCards(hand.size());
             owner.note("You redraw your opening hand (practice)");
+        }
+    }
+
+    @Override
+    public boolean payCostToPreventEffect(final Cost cost, final SpellAbility sa, final boolean alreadyPaid,
+            final FCollectionView<Player> allPayers) {
+        final HumanSeat seat = owner.seat();
+        final Card host = sa.getHostCard();
+        if (seat == null || alreadyPaid) {
+            // another player paid it already: Forge still asks, but paying changes nothing - not a tax question
+            System.err.println("tax: " + host + " asked after another player paid it: unmarked");
+            return super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers);
+        }
+        final com.google.gson.JsonObject tax = Taxes.describe(cost, sa, getPlayer(), seat.nextTaxAsk());
+        System.err.println("tax: asked " + tax);
+        final com.google.gson.JsonObject was = seat.markTax(tax);
+        boolean paid = false;
+        int sent = 0;
+        try {
+            paid = super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers);
+            return paid;
+        } finally {
+            sent = seat.taxDecisionsSent();
+            seat.markTax(was);
+            System.err.println("tax: " + host + " " + (paid ? "paid" : "not paid")
+                    + (sent == 0 ? " (Forge answered without asking: it can't be paid)" : ""));
+            if (sent == 0 && !paid) {
+                owner.note("You can't pay " + tax.get("cost").getAsString() + " for " + host.getName() + ", so "
+                        + tax.get("otherwise").getAsString());
+            }
         }
     }
 

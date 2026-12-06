@@ -95,7 +95,7 @@ final class Affordable {
         return provablyShort(sa, me, need[0]) ? Verdict.NO : Verdict.UNSURE;
     }
 
-    private static boolean provablyShort(final SpellAbility sa, final Player me, final ManaCostBeingPaid need) {
+    static boolean provablyShort(final SpellAbility sa, final Player me, final ManaCostBeingPaid need) {
         if (need == null || bendsTheCount(sa, me)) {
             return false;
         }

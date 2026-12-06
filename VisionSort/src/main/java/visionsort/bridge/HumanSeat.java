@@ -188,6 +188,11 @@ final class HumanSeat {
     private volatile boolean resumePending;   // the replay is over: say so before the next live message
     private int replayed;
     private boolean exact = true;
+    // unless-they-pay (Taxes, HumanController.payCostToPreventEffect): the tax being asked; every decision sent
+    // meanwhile carries it as "unless"
+    private volatile JsonObject tax;
+    private int taxAsks;
+    private volatile int taxSent;
 
     HumanSeat(final HumanGame owner, final Game game, final Player me, final Sink sink, final boolean showHands,
             final boolean redraws) {
@@ -333,6 +338,25 @@ final class HumanSeat {
         return r;
     }
 
+    /** unless-they-pay: the decisions sent from now on carry this tax as "unless" (null: none); returns the one it
+     *  replaces, to put back. */
+    JsonObject markTax(final JsonObject t) {
+        final JsonObject was = tax;
+        tax = t;
+        taxSent = 0;
+        return was;
+    }
+
+    /** The next tax question's number in this game (its "ask"): a replay asks them again in the same order. */
+    synchronized int nextTaxAsk() {
+        return ++taxAsks;
+    }
+
+    /** How many decisions the tax being asked has sent (0: Forge answered it without asking). */
+    int taxDecisionsSent() {
+        return taxSent;
+    }
+
     // --- answers in (the protocol's reader thread) -------------------------------------------------------
     void answer(final JsonObject a) {
         final Pending p = pending;
@@ -366,6 +390,11 @@ final class HumanSeat {
         d.addProperty("seat", seat());
         d.addProperty("prompt", text);
         fields.entrySet().forEach(e -> d.add(e.getKey(), e.getValue()));
+        final JsonObject t = tax;
+        if (t != null) {
+            d.add("unless", t);
+            taxSent++;
+        }
         final String checksum = StateSnapshot.checksum(StateSnapshot.of(game));   // the whole state, libraries too
         d.addProperty("checksum", checksum);
         owner.step();
@@ -1009,6 +1038,11 @@ final class HumanSeat {
             }
         }
         final Card host = paidFor == null ? null : paidFor.getHostCard();
+        if (tax == null && paidFor != null && host != null && ((paidFor.hasParam("UnlessCost") && host.getController() != me)
+                || paidFor.isKeyword(forge.game.keyword.Keyword.CUMULATIVE_UPKEEP) || paidFor.isKeyword(forge.game.keyword.Keyword.ECHO))) {
+            // a tax Forge asked some other way than payCostToPreventEffect: asked as before, unmarked (unless-they-pay)
+            System.err.println("tax: a payment for " + host.getName() + " (" + host.getId() + ") came without a marked tax question");
+        }
         final JsonObject f = new JsonObject();
         f.addProperty("cost", costText);
         if (host != null) {
@@ -1246,11 +1280,11 @@ final class HumanSeat {
         return clean(String.valueOf(o));
     }
 
-    private static String clean(final String s) {
+    static String clean(final String s) {
         return s == null ? "" : s.replace("(Targeting ERROR)", "").replaceAll("\\s*\\n+\\s*", " ").trim();
     }
 
-    private static String braces(final String cost) {
+    static String braces(final String cost) {
         final String c = cost.trim();
         if (c.contains("{")) {
             return c;
