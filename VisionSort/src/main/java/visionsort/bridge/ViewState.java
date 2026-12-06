@@ -106,6 +106,7 @@ final class ViewState {
                 cards.add(card(seats, source, "stack", viewer, showHands));
             }
         }
+        mustAttack(game, viewer, cards);
         s.add("players", players);
         s.add("cards", cards);
         s.add("zones", zones);
@@ -285,7 +286,46 @@ final class ViewState {
             }
         }
         o.add("keywords", keywords);
+        // combat-requirements: who goaded it (any player's creature, the table marks it), and a chosen direction
+        // (Pramikon, Sky Rampart; Mystic Barrier) - only when there is one, as older states didn't say
+        if (c.isGoaded()) {
+            final JsonArray by = new JsonArray();
+            c.getGoaded().forEach(p -> by.add(seatOf(seats, p)));
+            o.add("goaded_by", by);
+        }
+        final String direction = CombatRules.direction(c);
+        if (direction != null) {
+            o.addProperty("direction", direction);
+        }
         return o;
+    }
+
+    /**
+     * combat-requirements (design Decision 6's End turn): on the viewer's own turn, before attackers are declared,
+     * "must_attack" on each of their creatures that must attack - the same answer the attackers decision's
+     * must_attack will give, from the state now (a fresh combat for its requirements, as Forge's own
+     * couldAttackButNotAttacking makes one). Only reads the game.
+     */
+    private static void mustAttack(final Game game, final Player viewer, final JsonArray cards) {
+        final PhaseType phase = game.getPhaseHandler().getPhase();
+        if (game.isGameOver() || viewer.hasLost() || game.getPhaseHandler().getPlayerTurn() != viewer || phase == null
+                || !phase.isBefore(PhaseType.COMBAT_DECLARE_ATTACKERS)) {
+            return;
+        }
+        final Combat combat = game.getCombat() != null && game.getCombat().getAttackingPlayer() == viewer
+                ? game.getCombat() : new Combat(viewer);
+        for (final Card c : viewer.getCreaturesInPlay()) {
+            final String why = CombatRules.mustAttack(c, combat);
+            if (why == null) {
+                continue;
+            }
+            for (final com.google.gson.JsonElement e : cards) {
+                final JsonObject o = e.getAsJsonObject();
+                if (o.has("id") && o.get("id").getAsInt() == c.getId() && "battlefield".equals(o.get("zone").getAsString())) {
+                    o.addProperty("must_attack", why);
+                }
+            }
+        }
     }
 
     private static JsonArray types(final CardTypeView type) {

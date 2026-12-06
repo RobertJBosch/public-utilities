@@ -734,6 +734,8 @@ final class HumanSeat {
         return null;
     }
 
+    /** The whole attack, through Forge's attack input, then Forge's validateAttackers - refused naming the creature
+     *  (attackRefusal). An attack cost is asked after this, as Forge's own payment (attackCostFor words it). */
     private String attack(final Pending p, final Input in, final JsonArray attacks) {
         final Combat combat = game.getCombat();
         for (final Card c : new ArrayList<>(combat.getAttackers())) {
@@ -759,12 +761,47 @@ final class HumanSeat {
             }
         }
         if (!CombatUtil.validateAttackers(combat)) {
-            return "That attack isn't allowed: a creature must attack, or one can't attack that way";
+            final String why = attackRefusal(combat);
+            System.err.println("VisionSort combat: attack refused - " + why);
+            return why;
         }
         in.selectButtonOK();
         return null;
     }
 
+    /**
+     * Why Forge's validateAttackers refused this attack, naming the creature (combat-requirements; it was one line
+     * that named nothing): a creature of yours that could attack without breaking anything but doesn't, with what
+     * makes it attack - else one attacking where it obeys fewer of its requirements than it could - else the old line
+     * (a rule on the whole attack: "can't attack alone", a limit on attackers).
+     */
+    private String attackRefusal(final Combat combat) {
+        for (final Card c : me.getCreaturesInPlay()) {
+            // The decision's own must_attack rule first: on a goaded creature Forge's couldAttackButNotAttacking said
+            // no (seen on the real-Forge goad test) while validateAttackers still refused the attack without it.
+            if (!combat.isAttacking(c)) {
+                final String why = CombatRules.mustAttack(c, combat);
+                if (why != null) {
+                    return c.getName() + " must attack: " + why;
+                }
+                if (CombatUtil.couldAttackButNotAttacking(combat, c)) {
+                    return c.getName() + " must attack: " + CombatRules.requirementWhy(c);
+                }
+            }
+        }
+        for (final Card c : combat.getAttackers()) {
+            if (c.getController().getId() == me.getId()) {
+                final String why = CombatRules.cantAttack(c, combat.getDefenderByAttacker(c), combat);
+                if (why != null) {
+                    return c.getName() + " can't attack " + combat.getDefenderByAttacker(c).getName() + ": " + why;
+                }
+            }
+        }
+        return "That attack isn't allowed: a creature must attack, or one can't attack that way";
+    }
+
+    /** The whole set of blocks, through Forge's block input in rounds (combat-requirements: any order), then Forge's
+     *  validateBlocks; a pair left over is refused with why(), the combat left as one pass in order leaves it. */
     private String block(final Input in, final JsonArray blocks) {
         final Combat combat = game.getCombat();
         for (final Card c : new ArrayList<>(combat.getAllBlockers())) {
@@ -772,6 +809,7 @@ final class HumanSeat {
                 combat.removeFromCombat(c);              // start from no blocks
             }
         }
+        final List<Card[]> left = new ArrayList<>();
         for (final JsonElement e : blocks) {
             final JsonArray pair = e.getAsJsonArray();
             final Card blocker = game.findById(pair.get(0).getAsInt());
@@ -779,9 +817,46 @@ final class HumanSeat {
             if (blocker == null || attacker == null || !combat.isAttacking(attacker)) {
                 return "That block names something that isn't there";
             }
-            in.selectCard(attacker, null, null);       // which attacker the next blocker blocks
-            if (!in.selectCard(blocker, null, null) || !combat.isBlocking(blocker, attacker)) {
-                return blocker.getName() + " can't block " + attacker.getName() + ": " + why(attacker, blocker, combat);
+            left.add(new Card[] {blocker, attacker});
+        }
+        // combat-requirements (design Decision 5): the pairs in rounds - in the order sent, then those Forge refused
+        // again while a round adds something - so the order doesn't matter (Foriysian Brigade on Grizzly Bears is
+        // refused while it hasn't blocked the Prized Unicorn yet). An answer accepted in order is the first round
+        // alone: the same selections as before, so saved games replay as they were.
+        int round = 0;
+        boolean added = true;
+        while (!left.isEmpty() && added) {
+            round++;
+            added = false;
+            for (final java.util.Iterator<Card[]> it = left.iterator(); it.hasNext(); ) {
+                final Card[] pair = it.next();
+                in.selectCard(pair[1], null, null);    // which attacker the next blocker blocks
+                if (in.selectCard(pair[0], null, null) && combat.isBlocking(pair[0], pair[1])) {
+                    it.remove();
+                    added = true;
+                    if (round > 1) {
+                        System.err.println("VisionSort combat: " + pair[0].getName() + " (" + pair[0].getId() + ") blocks "
+                                + pair[1].getName() + " (" + pair[1].getId() + ") in round " + round);
+                    }
+                }
+            }
+        }
+        if (!left.isEmpty()) {
+            // refused: leave the combat as one pass in order left it before rounds (the decision asked again carries
+            // its checksum), and say why for the first pair that pass refuses
+            for (final Card c : new ArrayList<>(combat.getAllBlockers())) {
+                if (c.getController().getId() == me.getId()) {
+                    combat.removeFromCombat(c);
+                }
+            }
+            for (final JsonElement e : blocks) {
+                final JsonArray pair = e.getAsJsonArray();
+                final Card blocker = game.findById(pair.get(0).getAsInt());
+                final Card attacker = game.findById(pair.get(1).getAsInt());
+                in.selectCard(attacker, null, null);
+                if (!in.selectCard(blocker, null, null) || !combat.isBlocking(blocker, attacker)) {
+                    return blocker.getName() + " can't block " + attacker.getName() + ": " + why(attacker, blocker, combat);
+                }
             }
         }
         final String errors = CombatUtil.validateBlocks(combat, me);
@@ -796,7 +871,9 @@ final class HumanSeat {
      * Why `blocker` can't block `attacker` on its own: the reason after "X can't block Y: " - in a refusal here, and
      * (0.15.0) in a blockers decision's "cant_block", where VisionSort's table says it before anything is sent
      * (report #8, 0.3.2: the table paired Umbral Collar Zealot with a flying Emeria Angel, refused only at confirm).
-     * Forge says only whether, not why: the common reasons are named, anything else is the plain one.
+     * Forge says only whether, not why: the common reasons are named, then (combat-requirements) the card or keyword
+     * that stops it (CombatRules.namedCantBlock: protection, Juggernaut's Walls), what the combat asks of the blocker
+     * ("can't block more attackers", "must block Prized Unicorn"), and anything else is the plain one.
      */
     private String why(final Card attacker, final Card blocker, final Combat combat) {
         if (!CombatUtil.canBeBlocked(attacker, combat, me) || unblockable(attacker, blocker)) {
@@ -807,6 +884,27 @@ final class HumanSeat {
         }
         if (blocker.isTapped()) {
             return blocker.getName() + " is tapped";
+        }
+        // combat-requirements (design Decision 9): after the reasons above, unchanged, the card or keyword that stops
+        // it, then what the combat asks of the blocker
+        final String named = CombatRules.namedCantBlock(attacker, blocker);
+        if (named != null) {
+            return named;
+        }
+        if (combat != null && !CombatUtil.canBlockMoreCreatures(blocker, combat.getAttackersBlockedBy(blocker))) {
+            return blocker.getName() + " can't block more attackers";
+        }
+        if (combat != null && CombatUtil.canBlock(attacker, blocker) && CombatUtil.mustBlockAnAttacker(blocker, combat, null)) {
+            final java.util.StringJoiner lures = new java.util.StringJoiner(" or ");
+            for (final Card a : combat.getAttackers()) {
+                if (a != attacker && (CombatRules.mustBeBlocked(a) != null || blocker.getMustBlockCards().contains(a))
+                        && CombatUtil.canBlock(a, blocker)) {
+                    lures.add(a.getName());
+                }
+            }
+            if (lures.length() > 0) {
+                return blocker.getName() + " must block " + lures;
+            }
         }
         return "the rules don't allow it";
     }
@@ -1251,7 +1349,29 @@ final class HumanSeat {
         // Forge adds up the life to pay (phyLifeToLose) and takes another 2 only if you can pay the total
         f.addProperty("can_pay_life", lifeForMana && in != noMoreLife
                 && me.canPayLife(lifeToLose(in) + 2, false, paidFor));
-        send("pay_mana", "Pay " + costText + (host == null ? "" : " for " + host.getName()), f, in, List.of(), null, reuse);
+        send("pay_mana", "Pay " + costText + (host == null ? "" : " for " + host.getName()) + attackCostFor(paidFor, host),
+                f, in, List.of(), null, reuse);
+    }
+
+    /**
+     * " to attack Caesar: Ghostly Prison" when this payment is an attack cost (combat-requirements, design Decision 9):
+     * Forge asks it after the attack is declared, through payCombatCost with a stand-in ability on the attacker (the
+     * pre-flight) - so the person sees what they're paying for and why. "" for anything else.
+     */
+    private String attackCostFor(final SpellAbility paidFor, final Card host) {
+        final Combat combat = game.getCombat();
+        if (!(paidFor instanceof SpellAbility.EmptySa) || host == null || combat == null || !combat.isAttacking(host)
+                || game.getPhaseHandler().getPhase() != PhaseType.COMBAT_DECLARE_ATTACKERS) {
+            return "";
+        }
+        final GameEntity defender = combat.getDefenderByAttacker(host);
+        final JsonObject cost = defender == null ? null : CombatRules.attackCost(host, defender);
+        if (cost == null) {
+            return "";
+        }
+        final java.util.StringJoiner from = new java.util.StringJoiner(" and ");
+        cost.getAsJsonArray("from").forEach(x -> from.add(x.getAsString()));
+        return " to attack " + defender.getName() + ": " + from;
     }
 
     private static int lifeToLose(final Input in) {
@@ -1295,6 +1415,8 @@ final class HumanSeat {
         send("choose", "Put " + n + (n == 1 ? " card" : " cards") + " on the bottom of your library", f, in, hand, null, reuse);
     }
 
+    /** The attackers decision: who can attack, the defenders, and (combat-requirements) must_attack / cant_attack /
+     *  attack_cost from CombatRules, each only when it has something to say. */
     private void attackers(final Input in, final int reuse) {
         final Combat combat = game.getCombat();
         final JsonArray able = new JsonArray();
@@ -1311,9 +1433,53 @@ final class HumanSeat {
         final JsonObject f = new JsonObject();
         f.add("attackers", able);
         f.add("defenders", defs);
+        // combat-requirements (design Decisions 2, 3, 9): which must attack and why, where each may not attack and
+        // why, and what attacking each defender costs - only when there's something to say, so a game without
+        // them sends what 0.15.0 sent
+        final JsonObject must = new JsonObject();
+        final JsonObject cantAttack = new JsonObject();
+        final JsonObject costs = new JsonObject();
+        for (final JsonElement e : able) {
+            final Card c = game.findById(e.getAsInt());
+            final String why = CombatRules.mustAttack(c, combat);
+            if (why != null) {
+                must.addProperty(String.valueOf(c.getId()), why);
+            }
+            final JsonObject not = new JsonObject();
+            final JsonObject cost = new JsonObject();
+            for (int i = 0; i < defenders.size(); i++) {
+                final GameEntity d = (GameEntity) defenders.get(i);
+                final String no = CombatRules.cantAttack(c, d, combat);
+                if (no != null) {
+                    not.addProperty(String.valueOf(i), no);
+                } else {
+                    final JsonObject k = CombatRules.attackCost(c, d);
+                    if (k != null) {
+                        cost.add(String.valueOf(i), k);
+                    }
+                }
+            }
+            if (not.size() > 0) {
+                cantAttack.add(String.valueOf(c.getId()), not);
+            }
+            if (cost.size() > 0) {
+                costs.add(String.valueOf(c.getId()), cost);
+            }
+        }
+        if (must.size() > 0) {
+            f.add("must_attack", must);
+        }
+        if (cantAttack.size() > 0) {
+            f.add("cant_attack", cantAttack);
+        }
+        if (costs.size() > 0) {
+            f.add("attack_cost", costs);
+        }
         send("attackers", "Declare attackers (or none)", f, in, defenders, null, reuse);
     }
 
+    /** The blockers decision: what attacks you, who can block, cant_block (0.15.0; with afterLures' try for a creature
+     *  that blocks several), and (combat-requirements) block_most / must_be_blocked / must_block. */
     private void blockers(final Input in, final int reuse) {
         final Combat combat = game.getCombat();
         final JsonArray attackers = new JsonArray();
@@ -1339,7 +1505,7 @@ final class HumanSeat {
             final JsonObject not = new JsonObject();
             for (final JsonElement a : attackers) {
                 final Card attacker = game.findById(a.getAsInt());
-                if (!CombatUtil.canBlock(attacker, blocker, combat)) {
+                if (!CombatUtil.canBlock(attacker, blocker, combat) && !afterLures(attacker, blocker, attackers, combat)) {
                     not.addProperty(String.valueOf(attacker.getId()), why(attacker, blocker, combat));
                 }
             }
@@ -1351,7 +1517,96 @@ final class HumanSeat {
         f.add("attackers", attackers);
         f.add("blockers", able);
         f.add("cant_block", cant);
+        // combat-requirements (design Decision 2): how many each may block, the lures, and what must block
+        final JsonObject most = new JsonObject();
+        final JsonObject mustBlock = new JsonObject();
+        for (final JsonElement b : able) {
+            final Card blocker = game.findById(b.getAsInt());
+            final int n = CombatRules.blockMost(blocker);
+            if (n != 1) {
+                most.addProperty(String.valueOf(blocker.getId()), n);
+            }
+            final String why = CombatRules.mustBlock(blocker, combat);
+            if (why != null) {
+                mustBlock.addProperty(String.valueOf(blocker.getId()), why);
+            }
+        }
+        final JsonObject lures = new JsonObject();
+        for (final JsonElement a : attackers) {
+            final String why = CombatRules.mustBeBlocked(game.findById(a.getAsInt()));
+            if (why != null) {
+                lures.addProperty(a.getAsString(), why);
+            }
+        }
+        if (most.size() > 0) {
+            f.add("block_most", most);
+        }
+        if (lures.size() > 0) {
+            f.add("must_be_blocked", lures);
+        }
+        if (mustBlock.size() > 0) {
+            f.add("must_block", mustBlock);
+        }
         send("blockers", "Declare blockers (or none)", f, in, List.of(), null, reuse);
+    }
+
+    /**
+     * F2 (docs/RULES-ENGINE-SPIKE.md; design Decision 4): whether `blocker`, which may block more than one attacker,
+     * may block `attacker` once it blocks the attackers it must block. Forge's canBlock(attacker, blocker, combat)
+     * asks with none of your blocks made, so with a lure attacking it refuses every other attacker to a creature
+     * that could block both. The try adds those blocks to the combat, asks again and takes them out; the combat must
+     * then hold exactly the blockers it held before (per attacker, in order) - anything else would part a saved game
+     * from its replay, so it throws rather than play on. A creature that blocks one keeps Forge's answer, which is
+     * right for it.
+     */
+    private boolean afterLures(final Card attacker, final Card blocker, final JsonArray attackers, final Combat combat) {
+        final int most = CombatRules.blockMost(blocker);
+        if (most == 1) {
+            return false;
+        }
+        int room = most == 0 ? Integer.MAX_VALUE : most - combat.getAttackersBlockedBy(blocker).size() - 1;
+        final List<Card> tried = new ArrayList<>();
+        final String before = blockersOf(combat);
+        for (final JsonElement e : attackers) {
+            final Card lure = game.findById(e.getAsInt());
+            if (room <= 0 || lure == attacker) {
+                continue;
+            }
+            if ((CombatRules.mustBeBlocked(lure) != null || blocker.getMustBlockCards().contains(lure))
+                    && CombatUtil.canBlock(lure, blocker, combat)) {
+                combat.addBlocker(lure, blocker);
+                tried.add(lure);
+                room--;
+            }
+        }
+        if (tried.isEmpty()) {
+            return false;
+        }
+        final boolean ok = CombatUtil.canBlock(attacker, blocker, combat);
+        for (final Card lure : tried) {
+            combat.removeBlockAssignment(lure, blocker);
+        }
+        if (!before.equals(blockersOf(combat))) {
+            throw new IllegalStateException("the lure try changed the combat: " + before + " -> " + blockersOf(combat));
+        }
+        if (ok) {
+            final java.util.StringJoiner names = new java.util.StringJoiner(", ");
+            tried.forEach(l -> names.add(l.getName() + " (" + l.getId() + ")"));
+            System.err.println("VisionSort combat: " + blocker.getName() + " (" + blocker.getId() + ") may block "
+                    + attacker.getName() + " (" + attacker.getId() + ") once it blocks " + names);
+        }
+        return ok;
+    }
+
+    /** Every attacker's blockers, in order, as text: what afterLures checks it put back. */
+    private static String blockersOf(final Combat combat) {
+        final StringBuilder s = new StringBuilder();
+        for (final Card a : combat.getAttackers()) {
+            s.append(a.getId()).append(':');
+            combat.getBlockers(a).forEach(b -> s.append(b.getId()).append(','));
+            s.append(';');
+        }
+        return s.toString();
     }
 
     private void confirm(final Input in, final int reuse) {
