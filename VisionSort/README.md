@@ -127,6 +127,16 @@ and talks to it over stdin / stdout.
   still checked when the blocks are answered, as before. A refusal of a block now always gives its reason. A
   `play_human` request without stops stops at your declare-blockers step too (`"mine": ["main1", "blockers",
   "main2"]`). All of it only reads the game: seeds, checksums and replays are unchanged.
+- next (draft; the number is set when it's released): taxes, for VisionSort's play table. A decision asked while
+  Forge asks you to pay "unless" (`payCostToPreventEffect`: Rhystic Study, Smothering Tithe, Mana Leak, Power Sink,
+  cumulative upkeep, echo) has `"unless"`: `{"ask": 3, "card": 108, "name": "Rhystic Study", "cost": "{1}",
+  "otherwise": "Taxes draws a card", "repeats": true, "can_pay": true}` - `ask` counts the questions in the game,
+  `cost` is mana or life ("2 life"), `otherwise` says what happens if you don't pay, `repeats` that the card will ask
+  again (a permanent's trigger), `can_pay` false when your sources provably can't pay it. A mana tax is the payment
+  itself (cancel: you don't pay), a cost of life Forge's Yes / No. Attack costs (Ghostly Prison) are not marked. When
+  Forge settles a tax without asking you, the log says so ("You can't pay {1} for Rhystic Study, so ..."), and
+  bridge.log has a `tax:` line for each tax asked and how it ended. A `stops` command may carry `skip_taxes` (the
+  app's own choice; the bridge ignores it). All of it only reads the game: seeds, checksums and replays are unchanged.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
