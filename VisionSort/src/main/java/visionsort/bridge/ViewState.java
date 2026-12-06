@@ -48,6 +48,10 @@ import forge.item.IPaperCard;
  * card id, which stays with a card as it moves between zones; seats are positions in the game's
  * registered players.
  *
+ * Next: a card on the battlefield or the stack that differs from its printed card says how - its current rules
+ * text and the printed values it differs by (asItIsNow) - and the keywords say more (SHOWN_KEYWORDS, SHOWN_HIDDEN).
+ * An unchanged card's object is as before but for its keywords' wording.
+ *
  * Everything here only reads the game (0.14.0's available mana included: Forge's AI asks the same of
  * every player as it plays), so what a seat is shown never changes the game, its checksums or its replays.
  */
@@ -57,11 +61,28 @@ final class ViewState {
     private static final String[] COLORS = {"W", "U", "B", "R", "G", "C"};
     private static final byte[] COLOR_BYTES = {MagicColor.WHITE, MagicColor.BLUE, MagicColor.BLACK,
             MagicColor.RED, MagicColor.GREEN, MagicColor.COLORLESS};
-    /** The keywords the table marks on a card (Forge has ~200; these change how you play against it). */
+    /**
+     * The keywords the table marks on a card (Forge has ~200; these change how you play against it), each by its
+     * title ("Protection from creature", "Swampwalk", "Ward {2}"). Next: protection, landwalk, prowess and the evasion
+     * and damage keywords joined the first sixteen (cards-as-they-are-now's pre-flight).
+     */
     private static final Keyword[] SHOWN_KEYWORDS = {Keyword.FLYING, Keyword.REACH, Keyword.TRAMPLE,
             Keyword.VIGILANCE, Keyword.HASTE, Keyword.DEATHTOUCH, Keyword.LIFELINK, Keyword.FIRST_STRIKE,
             Keyword.DOUBLE_STRIKE, Keyword.MENACE, Keyword.HEXPROOF, Keyword.INDESTRUCTIBLE, Keyword.DEFENDER,
-            Keyword.FLASH, Keyword.WARD, Keyword.SHROUD};
+            Keyword.FLASH, Keyword.WARD, Keyword.SHROUD, Keyword.PROTECTION, Keyword.LANDWALK, Keyword.PROWESS,
+            Keyword.INFECT, Keyword.WITHER, Keyword.INTIMIDATE, Keyword.FEAR, Keyword.SKULK, Keyword.SHADOW,
+            Keyword.HORSEMANSHIP};
+    /**
+     * The lure family: Forge grants these as hidden keywords (Lure's "All creatures able to block CARDNAME do so."),
+     * which aren't in a card's keyword list or its ability text - the names the table shows them by.
+     */
+    private static final String[][] SHOWN_HIDDEN = {
+            {"All creatures able to block CARDNAME do so.", "Lure"},
+            {"CARDNAME must be blocked if able.", "Must be blocked"},
+            {"CARDNAME must be blocked by exactly one creature if able.", "Must be blocked"},
+            {"CARDNAME must be blocked by two or more creatures if able.", "Must be blocked"}};
+    /** The cards whose current text couldn't be read, by game: each is logged once, not on every state. */
+    private static final java.util.Set<String> UNREADABLE = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private ViewState() {}
 
@@ -279,12 +300,7 @@ final class ViewState {
         } else {
             o.add("attached_to", JsonNull.INSTANCE);
         }
-        final JsonArray keywords = new JsonArray();
-        for (final Keyword k : SHOWN_KEYWORDS) {
-            if (c.hasKeyword(k)) {
-                keywords.add(k.toString());
-            }
-        }
+        final JsonArray keywords = shownKeywords(c.getUnhiddenKeywords(), c.getHiddenExtrinsicKeywords());
         o.add("keywords", keywords);
         // combat-requirements: who goaded it (any player's creature, the table marks it), and a chosen direction
         // (Pramikon, Sky Rampart; Mystic Barrier) - only when there is one, as older states didn't say
@@ -297,7 +313,127 @@ final class ViewState {
         if (direction != null) {
             o.addProperty("direction", direction);
         }
+        if (!c.isFaceDown() && (zone.equals("battlefield") || zone.equals("stack"))) {
+            asItIsNow(c, o, keywords);
+        }
         return o;
+    }
+
+    /**
+     * Next: how the card differs from its printed card (cards-as-they-are-now), added only when it does, so an
+     * unchanged card's object is as before.
+     *
+     *   printed   {"name", "types", "power", "toughness", "keywords"}: the printed values that differ from the current
+     *             ones (name, types, power, toughness, keywords beside them), only those. The baseline is Forge's
+     *             current state's own values, before effects - for a copy that's the copied card (Clone's current state
+     *             is the Serra Angel it copies), so a copy differs by its name alone ("Clone") and then by what effects
+     *             do to it. Power and toughness only when the printed card is a creature with numbers (not
+     *             Tarmogoyf's * / 1+*). Counters count: they change the numbers on the card.
+     *   text_now  the card's current rules text as Forge's own card panel words it (Card.getAbilityText, plus its hidden
+     *             keywords such as a Lure's, which Forge shows under "Non ability features"), one ability a line;
+     *             "" for none. Only when its abilities changed: a trait change (Humility, Kenrith's Transformation,
+     *             Ovinize), keywords other than its own (Levitation, Gravity Sphere), or a hidden keyword.
+     *
+     * Reading only: nothing here changes the game, its checksums or its replays. A card whose text can't be read
+     * (an exception in Forge's text code) logs one line to stderr (bridge.log) per game and card, and sends no text_now.
+     */
+    private static void asItIsNow(final Card c, final JsonObject o, final JsonArray keywords) {
+        final forge.game.card.CardState base = c.getCurrentState();
+        final CardStateName stateName = c.getCurrentStateName();
+        final forge.game.card.CardState own = stateName == null ? null : c.getOriginalState(stateName);
+        final JsonObject printed = new JsonObject();
+        if (own != null && own.getName() != null && !own.getName().equals(c.getName())) {
+            printed.addProperty("name", own.getName());
+        }
+        final JsonArray baseTypes = types(base.getType());
+        if (!sameSet(baseTypes, types(c.getType()))) {
+            printed.add("types", baseTypes);
+        }
+        if (c.isCreature() && base.getType().isCreature()) {
+            if (printedNumber(base.getBasePowerString()) && base.getBasePower() != c.getNetPower()) {
+                printed.addProperty("power", base.getBasePower());
+            }
+            if (printedNumber(base.getBaseToughnessString()) && base.getBaseToughness() != c.getNetToughness()) {
+                printed.addProperty("toughness", base.getBaseToughness());
+            }
+        }
+        final JsonArray baseKeywords = shownKeywords(base.getIntrinsicKeywords(), java.util.Collections.emptyList());
+        if (!baseKeywords.equals(keywords)) {
+            printed.add("keywords", baseKeywords);
+        }
+        if (abilitiesChanged(c, base)) {
+            try {
+                o.addProperty("text_now", textNow(c));
+            } catch (final RuntimeException e) {
+                if (UNREADABLE.add(c.getGame().getId() + ":" + c.getId())) {
+                    System.err.println("VisionSort view: no current text for " + c.getName() + " (card " + c.getId()
+                            + ") in game " + c.getGame().getId() + ", turn " + c.getGame().getPhaseHandler().getTurn()
+                            + ": " + e);
+                }
+            }
+        }
+        if (printed.size() > 0) {
+            o.add("printed", printed);
+        }
+    }
+
+    /** A printed power or toughness that's a number: null (Forge's "same as the int") or digits, not "*" or "1+*". */
+    private static boolean printedNumber(final String s) {
+        return s == null || s.matches("-?\\d+");
+    }
+
+    private static boolean sameSet(final JsonArray a, final JsonArray b) {
+        return a.size() == b.size() && a.asList().containsAll(b.asList()) && b.asList().containsAll(a.asList());
+    }
+
+    private static boolean abilitiesChanged(final Card c, final forge.game.card.CardState base) {
+        if (!c.getChangedCardTraits().isEmpty() || c.getHiddenExtrinsicKeywords().iterator().hasNext()) {
+            return true;
+        }
+        final List<String> now = new java.util.ArrayList<>();
+        c.getUnhiddenKeywords().forEach(k -> now.add(k.getOriginal()));
+        final List<String> printed = new java.util.ArrayList<>();
+        base.getIntrinsicKeywords().forEach(k -> printed.add(k.getOriginal()));
+        return !now.equals(printed);
+    }
+
+    /** Forge's ability text for the card now, and its hidden keywords: tags gone, one ability a line, no blank lines. */
+    static String textNow(final Card c) {
+        final StringBuilder all = new StringBuilder(c.getAbilityText());
+        for (final String hidden : c.getHiddenExtrinsicKeywords()) {
+            all.append("\n").append(hidden.replace("CARDNAME", c.getName()));
+        }
+        final StringBuilder out = new StringBuilder();
+        for (final String line : all.toString().replaceAll("<[^>]*>", "").split("\\r?\\n")) {
+            final String t = line.trim();
+            if (!t.isEmpty()) {
+                out.append(out.length() > 0 ? "\n" : "").append(t);
+            }
+        }
+        return out.toString();
+    }
+
+    /** The shown keywords by title, in SHOWN_KEYWORDS' order, then the lure family's: each once. */
+    private static JsonArray shownKeywords(final Iterable<forge.game.keyword.KeywordInterface> all,
+            final Iterable<String> hidden) {
+        final java.util.LinkedHashSet<String> titles = new java.util.LinkedHashSet<>();
+        for (final Keyword k : SHOWN_KEYWORDS) {
+            for (final forge.game.keyword.KeywordInterface ki : all) {
+                if (ki.getKeyword() == k) {
+                    titles.add(ki.getTitle());
+                }
+            }
+        }
+        for (final String h : hidden) {
+            for (final String[] lure : SHOWN_HIDDEN) {
+                if (lure[0].equals(h)) {
+                    titles.add(lure[1]);
+                }
+            }
+        }
+        final JsonArray a = new JsonArray();
+        titles.forEach(a::add);
+        return a;
     }
 
     /**
