@@ -127,6 +127,21 @@ and talks to it over stdin / stdout.
   still checked when the blocks are answered, as before. A refusal of a block now always gives its reason. A
   `play_human` request without stops stops at your declare-blockers step too (`"mine": ["main1", "blockers",
   "main2"]`). All of it only reads the game: seeds, checksums and replays are unchanged.
+- next (combat-requirements; the version is set when the branches going into a release are merged): combat's
+  requirements, for VisionSort's play table. An attackers decision may have `"must_attack"` (`{"<creature id>":
+  "goaded by Caesar"}`: goad, "attacks each combat if able" - never when attacking costs something), `"cant_attack"`
+  (`{"<creature id>": {"<defender index>": "Goaded by Caesar: attack another player"}}`, also "Blazing Archon:
+  creatures can't attack Caesar", "Pramikon, Sky Rampart: attack only Caesar (left)") and `"attack_cost"`
+  (`{"<creature id>": {"<defender index>": {"cost": "{2}", "from": ["Ghostly Prison"]}}}`). A blockers decision
+  may have `"block_most"` (`{"<creature id>": n}`, 0 for any number), `"must_be_blocked"` and `"must_block"`; its
+  `"cant_block"` offers a creature that can block several the attackers it may block once it blocks a lure (the
+  rules spike's F2), and names a card or protection where it can ("Black Knight has protection from white"). Blocks
+  are accepted in any order (the pairs Forge refuses are tried again after the rest). A refused attack names the
+  creature ("Grizzly Bears must attack: goaded by Caesar"), and an attack cost's payment says what it's for ("Pay
+  {2} for Grizzly Bears to attack Caesar: Ghostly Prison"). The state's cards may have `"goaded_by"` (seats),
+  `"direction"` ("left" / "right") and, on your creatures on your turn before attacks, `"must_attack"`. Each field
+  is sent only when it has something to say. All of it only reads the game: seeds, checksums and replays are
+  unchanged.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
