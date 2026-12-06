@@ -48,7 +48,7 @@ import forge.item.IPaperCard;
  * card id, which stays with a card as it moves between zones; seats are positions in the game's
  * registered players.
  *
- * Next: a card on the battlefield or the stack that differs from its printed card says how - its current rules
+ * 0.16.0: a card on the battlefield or the stack that differs from its printed card says how - its current rules
  * text and the printed values it differs by (asItIsNow) - and the keywords say more (SHOWN_KEYWORDS, SHOWN_HIDDEN).
  * An unchanged card's object is as before but for its keywords' wording.
  *
@@ -63,7 +63,7 @@ final class ViewState {
             MagicColor.RED, MagicColor.GREEN, MagicColor.COLORLESS};
     /**
      * The keywords the table marks on a card (Forge has ~200; these change how you play against it), each by its
-     * title ("Protection from creature", "Swampwalk", "Ward {2}"). Next: protection, landwalk, prowess and the evasion
+     * title ("Protection from creature", "Swampwalk", "Ward {2}"). 0.16.0: protection, landwalk, prowess and the evasion
      * and damage keywords joined the first sixteen (cards-as-they-are-now's pre-flight).
      */
     private static final Keyword[] SHOWN_KEYWORDS = {Keyword.FLYING, Keyword.REACH, Keyword.TRAMPLE,
@@ -320,7 +320,7 @@ final class ViewState {
     }
 
     /**
-     * Next: how the card differs from its printed card (cards-as-they-are-now), added only when it does, so an
+     * 0.16.0: how the card differs from its printed card (cards-as-they-are-now), added only when it does, so an
      * unchanged card's object is as before.
      *
      *   printed   {"name", "types", "power", "toughness", "keywords"}: the printed values that differ from the current

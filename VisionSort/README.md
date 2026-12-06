@@ -127,44 +127,53 @@ and talks to it over stdin / stdout.
   still checked when the blocks are answered, as before. A refusal of a block now always gives its reason. A
   `play_human` request without stops stops at your declare-blockers step too (`"mine": ["main1", "blockers",
   "main2"]`). All of it only reads the game: seeds, checksums and replays are unchanged.
-- 0.16.0, every play Forge allows (VisionSort's report #11: Ragavan, Nimble Pilferer exiled an opponent's Rose,
-  Cutthroat Raider that the human player could then cast, and it was never offered). A priority decision's actions
-  now include the plays on other players' cards that Forge lets you make - a may-play permission for you, or an
-  ability any player may activate on a card you can see - in any player's battlefield, graveyard, exile, command
-  zone, library or hand: Mnemonic Betrayal's graveyards, Havengul Lich's target, a card exiled face down for you. They come after the actions listed before, which keep their numbers and labels, and say where they
-  are: "Cast Rose, Cutthroat Raider from Caesar, Legion's Emperor's exile", "... from the top of Isamaru's
-  library"; a card you may play but not look at is "a face-down card". One you can't make now is listed with
-  `"playable": false` and why, as before. Hidden cards stay hidden: a card in an opponent's hand or library that you
-  may not see or play is never asked about. Asking changes nothing in the game (each ability's activating player and
-  the ids handed out are put back), so seeds, checksums and replays are unchanged; a pick asks the card again and
-  plays the ability with the same text and cost, or is refused "Forge won't play that now". A play that lets you
-  spend mana as though it were any type (Mnemonic Betrayal) is no longer ruled out as unpayable.
-- next (combat-requirements; the version is set when the branches going into a release are merged): combat's
-  requirements, for VisionSort's play table. An attackers decision may have `"must_attack"` (`{"<creature id>":
-  "goaded by Caesar"}`: goad, "attacks each combat if able" - never when attacking costs something), `"cant_attack"`
-  (`{"<creature id>": {"<defender index>": "Goaded by Caesar: attack another player"}}`, also "Blazing Archon:
-  creatures can't attack Caesar", "Pramikon, Sky Rampart: attack only Caesar (left)") and `"attack_cost"`
-  (`{"<creature id>": {"<defender index>": {"cost": "{2}", "from": ["Ghostly Prison"]}}}`). A blockers decision
-  may have `"block_most"` (`{"<creature id>": n}`, 0 for any number), `"must_be_blocked"` and `"must_block"`; its
-  `"cant_block"` offers a creature that can block several the attackers it may block once it blocks a lure (the
-  rules spike's F2), and names a card or protection where it can ("Black Knight has protection from white"). Blocks
-  are accepted in any order (the pairs Forge refuses are tried again after the rest). A refused attack names the
-  creature ("Grizzly Bears must attack: goaded by Caesar"), and an attack cost's payment says what it's for ("Pay
-  {2} for Grizzly Bears to attack Caesar: Ghostly Prison"). The state's cards may have `"goaded_by"` (seats),
-  `"direction"` ("left" / "right") and, on your creatures on your turn before attacks, `"must_attack"`. Each field
-  is sent only when it has something to say. All of it only reads the game: seeds, checksums and replays are
+- 0.16.0: four additions for VisionSort's play table. All of them only read the game: seeds, checksums and replays are
   unchanged.
-- next (draft: the number is set when the branches going into the release are merged): cards as they are now, for
-  VisionSort's play table (Kenrith's Transformation turned a creature into a 3/3 Elk with no abilities, and the table
-  showed the printed card). A card on the battlefield or the stack that differs from its printed card carries, only
-  then, `"printed"`: the printed values it differs by (`name`, `types`, `power`, `toughness`, `keywords`, only those),
-  and `"text_now"` when its abilities changed: its rules text as Forge's own card panel words it now, with hidden
-  keywords such as a Lure's, one ability a line, `""` for none. The baseline is Forge's current state before
-  effects, so a copy differs by its name alone (a Clone of a Serra Angel: `"printed": {"name": "Clone"}`), and a
-  characteristic-defining power or toughness (Tarmogoyf's) isn't compared. `keywords` says more: protection,
-  landwalk, prowess, infect, wither and the evasion keywords, by their titles ("Protection from creature", "Ward {2}",
-  "Swampwalk"), and the lure family ("Lure", "Must be blocked"). A card whose text Forge can't give logs one line per
-  game and sends no `text_now`. All of it only reads the game: seeds, checksums and replays are unchanged.
+  - Every play Forge allows (VisionSort's report #11: Ragavan, Nimble Pilferer exiled an opponent's Rose, Cutthroat
+    Raider that the human player could then cast, and it was never offered). A priority decision's actions now include
+    the plays on other players' cards that Forge lets you make - a may-play permission for you, or an ability any
+    player may activate on a card you can see - in any player's battlefield, graveyard, exile, command zone, library
+    or hand: Mnemonic Betrayal's graveyards, Havengul Lich's target, a card exiled face down for you. They come after
+    the actions listed before, which keep their numbers and labels, and say where they are: "Cast Rose, Cutthroat
+    Raider from Caesar, Legion's Emperor's exile", "... from the top of Isamaru's library"; a card you may play but
+    not look at is "a face-down card". One you can't make now is listed with `"playable": false` and why, as before.
+    Hidden cards stay hidden: a card in an opponent's hand or library that you may not see or play is never asked
+    about. Asking changes nothing in the game (each ability's activating player, the ids handed out and the timestamp
+    counter are put back); a pick asks the card again and plays the ability with the same text and cost, or is refused
+    "Forge won't play that now". A play that lets you spend mana as though it were any type (Mnemonic Betrayal) is no
+    longer ruled out as unpayable.
+  - Combat's requirements. An attackers decision may have `"must_attack"` (`{"<creature id>": "goaded by Caesar"}`:
+    goad, "attacks each combat if able" - never when attacking costs something), `"cant_attack"` (`{"<creature id>":
+    {"<defender index>": "Goaded by Caesar: attack another player"}}`, also "Blazing Archon: creatures can't attack
+    Caesar", "Pramikon, Sky Rampart: attack only Caesar (left)") and `"attack_cost"` (`{"<creature id>": {"<defender
+    index>": {"cost": "{2}", "from": ["Ghostly Prison"]}}}`). A blockers decision may have `"block_most"`
+    (`{"<creature id>": n}`, 0 for any number), `"must_be_blocked"` and `"must_block"`; its `"cant_block"` offers a
+    creature that can block several the attackers it may block once it blocks a lure (the rules spike's F2), and names
+    a card or protection where it can ("Black Knight has protection from white"). Blocks are accepted in any order
+    (the pairs Forge refuses are tried again after the rest). A refused attack names the creature ("Grizzly Bears must
+    attack: goaded by Caesar"), and an attack cost's payment says what it's for ("Pay {2} for Grizzly Bears to attack
+    Caesar: Ghostly Prison"). The state's cards may have `"goaded_by"` (seats), `"direction"` ("left" / "right") and,
+    on your creatures on your turn before attacks, `"must_attack"`. Each field is sent only when it has something to
+    say.
+  - Cards as they are now (Kenrith's Transformation turned a creature into a 3/3 Elk with no abilities, and the table
+    showed the printed card). A card on the battlefield or the stack that differs from its printed card carries, only
+    then, `"printed"`: the printed values it differs by (`name`, `types`, `power`, `toughness`, `keywords`, only
+    those), and `"text_now"` when its abilities changed: its rules text as Forge's own card panel words it now, with
+    hidden keywords such as a Lure's, one ability a line, `""` for none. The baseline is Forge's current state before
+    effects, so a copy differs by its name alone (a Clone of a Serra Angel: `"printed": {"name": "Clone"}`), and a
+    characteristic-defining power or toughness (Tarmogoyf's) isn't compared. `keywords` says more: protection,
+    landwalk, prowess, infect, wither and the evasion keywords, by their titles ("Protection from creature", "Ward
+    {2}", "Swampwalk"), and the lure family ("Lure", "Must be blocked"). A card whose text Forge can't give logs one
+    line per game and sends no `text_now`.
+  - Taxes. A decision asked while Forge asks you to pay "unless" (`payCostToPreventEffect`: Rhystic Study, Smothering
+    Tithe, Mana Leak, Power Sink, cumulative upkeep, echo) has `"unless"`: `{"ask": 3, "card": 108, "name": "Rhystic
+    Study", "cost": "{1}", "otherwise": "Taxes draws a card", "repeats": true, "can_pay": true}` - `ask` counts the
+    questions in the game, `cost` is mana or life ("2 life"), `otherwise` says what happens if you don't pay,
+    `repeats` that the card will ask again (a permanent's trigger), `can_pay` false when your sources provably can't
+    pay it. A mana tax is the payment itself (cancel: you don't pay), a cost of life Forge's Yes / No. Attack costs
+    (Ghostly Prison) are not marked. When Forge settles a tax without asking you, the log says so ("You can't pay {1}
+    for Rhystic Study, so ..."), and bridge.log has a `tax:` line for each tax asked and how it ended. A `stops`
+    command may carry `skip_taxes` (the app's own choice; the bridge ignores it).
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
