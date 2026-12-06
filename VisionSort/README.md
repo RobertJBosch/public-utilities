@@ -127,6 +127,17 @@ and talks to it over stdin / stdout.
   still checked when the blocks are answered, as before. A refusal of a block now always gives its reason. A
   `play_human` request without stops stops at your declare-blockers step too (`"mine": ["main1", "blockers",
   "main2"]`). All of it only reads the game: seeds, checksums and replays are unchanged.
+- next (draft: the number is set when the branches going into the release are merged): cards as they are now, for
+  VisionSort's play table (Kenrith's Transformation turned a creature into a 3/3 Elk with no abilities, and the table
+  showed the printed card). A card on the battlefield or the stack that differs from its printed card carries, only
+  then, `"printed"`: the printed values it differs by (`name`, `types`, `power`, `toughness`, `keywords`, only those),
+  and `"text_now"` when its abilities changed: its rules text as Forge's own card panel words it now, with hidden
+  keywords such as a Lure's, one ability a line, `""` for none. The baseline is Forge's current state before
+  effects, so a copy differs by its name alone (a Clone of a Serra Angel: `"printed": {"name": "Clone"}`), and a
+  characteristic-defining power or toughness (Tarmogoyf's) isn't compared. `keywords` says more: protection,
+  landwalk, prowess, infect, wither and the evasion keywords, by their titles ("Protection from creature", "Ward {2}",
+  "Swampwalk"), and the lure family ("Lure", "Must be blocked"). A card whose text Forge can't give logs one line per
+  game and sends no `text_now`. All of it only reads the game: seeds, checksums and replays are unchanged.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:

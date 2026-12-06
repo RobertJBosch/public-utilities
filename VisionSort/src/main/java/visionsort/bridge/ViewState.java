@@ -48,6 +48,10 @@ import forge.item.IPaperCard;
  * card id, which stays with a card as it moves between zones; seats are positions in the game's
  * registered players.
  *
+ * Next: a card on the battlefield or the stack that differs from its printed card says how - its current rules
+ * text and the printed values it differs by (asItIsNow) - and the keywords say more (SHOWN_KEYWORDS, SHOWN_HIDDEN).
+ * An unchanged card's object is as before but for its keywords' wording.
+ *
  * Everything here only reads the game (0.14.0's available mana included: Forge's AI asks the same of
  * every player as it plays), so what a seat is shown never changes the game, its checksums or its replays.
  */
