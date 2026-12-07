@@ -290,10 +290,13 @@ final class CombatRules {
                     continue;
                 }
                 if (st.getKeyword() != null) {
-                    // protection by its title: "Protection:Creature" is "Protection from creature" (VisionSort says
-                    // it in the plural), not the bare keyword "Protection"
-                    final String words = st.getKeyword().getKeyword() == Keyword.PROTECTION
-                            ? st.getKeyword().getTitle() : st.getKeyword().getKeyword().toString();
+                    // a typed protection by its title: "Protection:Creature" is "Protection from creature" (VisionSort
+                    // says it in the plural), not the bare keyword "Protection"; "Protection from white" as written
+                    // (its title isn't: the real-Forge tier's Black Knight)
+                    final String kw = st.getKeyword().getOriginal();
+                    final String words = kw.startsWith("Protection from ") ? kw
+                            : st.getKeyword().getKeyword() == Keyword.PROTECTION ? st.getKeyword().getTitle()
+                            : st.getKeyword().getKeyword().toString();
                     return attacker.getName() + " has " + words.toLowerCase(java.util.Locale.ROOT);
                 }
                 final String desc = st.getParam("Description");
