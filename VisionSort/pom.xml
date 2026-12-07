@@ -56,6 +56,8 @@
           <archive>
             <manifest>
               <mainClass>visionsort.bridge.Main</mainClass>
+              <!-- Implementation-Version: the version the ready message reports -->
+              <addDefaultImplementationEntries>true</addDefaultImplementationEntries>
             </manifest>
             <manifestEntries>
               <Premain-Class>visionsort.bridge.WorkClock</Premain-Class>
