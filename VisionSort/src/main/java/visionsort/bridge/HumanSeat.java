@@ -453,6 +453,11 @@ final class HumanSeat {
     }
 
     private void refuse(final int id, final String reason) {
+        // every refusal in bridge.log, with the decision and its kind: a report's log then says what was refused and
+        // why, whichever path refused it (the sweep, 2026-12-06: block pairs, pay_mana and dialogs said nothing)
+        final Pending p = pending;
+        System.err.println("VisionSort refused: decision " + id + (p != null && p.id() == id ? " (" + p.kind() + ")" : "")
+                + (replaying || resumePending ? " while replaying" : "") + ": " + reason);
         if (replaying || resumePending) {
             // a recorded answer this game won't take: live from here, and it isn't counted as replayed. Its last
             // answer too (resumePending): that used to send VisionSort a "refused" for a decision it never saw,
@@ -806,9 +811,7 @@ final class HumanSeat {
             }
         }
         if (!CombatUtil.validateAttackers(combat)) {
-            final String why = attackRefusal(combat);
-            System.err.println("VisionSort combat: attack refused - " + why);
-            return why;
+            return attackRefusal(combat);              // (refuse() logs it)
         }
         in.selectButtonOK();
         return null;

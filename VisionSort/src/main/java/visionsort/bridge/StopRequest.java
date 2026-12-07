@@ -85,10 +85,6 @@ final class StopRequest {
                 + seats + ", grace " + graceS + " s");
     }
 
-    boolean asked() {
-        return nowOn != null;
-    }
-
     boolean stopped() {
         return how != null;
     }

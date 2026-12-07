@@ -143,6 +143,7 @@ final class Taxes {
         try {
             return mana == null || mana.isPaid() || !Affordable.provablyShort(sa, payer, mana);
         } catch (RuntimeException e) {
+            System.err.println("tax: couldn't tell whether " + sa.getHostCard() + " can be paid: " + e);
             return true;                                // nothing proven: Pay stays offered
         }
     }
