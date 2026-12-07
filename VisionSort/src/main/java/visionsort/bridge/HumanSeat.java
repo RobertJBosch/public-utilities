@@ -172,6 +172,7 @@ final class HumanSeat {
     private volatile Set<PhaseType> stopsMine = EnumSet.noneOf(PhaseType.class);
     private volatile Set<PhaseType> stopsTheirs = EnumSet.noneOf(PhaseType.class);
     private volatile boolean aiSpells = true;
+    private volatile boolean ownSpells;   // respond-to-your-own: priority with your own item on top of the stack
 
     private int nextId;
     private volatile Pending pending;
@@ -260,9 +261,11 @@ final class HumanSeat {
         final Set<PhaseType> mine = phases(s.has("mine") ? s.getAsJsonArray("mine") : null);
         final Set<PhaseType> theirs = phases(s.has("theirs") ? s.getAsJsonArray("theirs") : null);
         final boolean spells = !s.has("ai_spells") || s.get("ai_spells").getAsBoolean();
+        // respond-to-your-own: absent means off, as an older app sends it
+        final boolean own = s.has("own_spells") && s.get("own_spells").getAsBoolean();
         if (record) {
             final JsonObject r = new JsonObject();
-            for (final String k : new String[] {"mine", "theirs", "ai_spells"}) {
+            for (final String k : new String[] {"mine", "theirs", "ai_spells", "own_spells"}) {
                 if (s.has(k)) {
                     r.add(k, s.get(k));
                 }
@@ -275,6 +278,10 @@ final class HumanSeat {
         stopsMine = mine;
         stopsTheirs = theirs;
         aiSpells = spells;
+        if (own != ownSpells) {
+            System.err.println("VisionSort stops: your own spells and abilities " + (own ? "stop you" : "don't stop you"));
+        }
+        ownSpells = own;
     }
 
     private static Set<PhaseType> phases(final JsonArray names) {
@@ -588,12 +595,21 @@ final class HumanSeat {
         }
     }
 
+    /**
+     * Whether to pass priority without asking: something is on the stack and you don't stop for it. Forge gives the
+     * caster priority again after a spell or ability (117.3c) and asks the seat; this is what passes it. Your own item
+     * passes unless "Stop to respond" is on (respond-to-your-own, design Decision 2); another player's unless their
+     * spells stop you; one with no activator always.
+     */
     private boolean autoPass() {
         if (game.getStack().isEmpty()) {
             return false;
         }
         final Player who = game.getStack().peekAbility().getActivatingPlayer();
-        return who == null || who.getId() == me.getId() || !aiSpells;
+        if (who == null) {
+            return true;
+        }
+        return who.getId() == me.getId() ? !ownSpells : !aiSpells;
     }
 
     private void apply(final Pending p, final JsonObject a) {
@@ -890,7 +906,12 @@ final class HumanSeat {
         }
         final String errors = CombatUtil.validateBlocks(combat, me);
         if (errors != null) {
-            return clean(errors);
+            // combatfix (design Decision 18): the table's words, from Forge's state; Forge's own text beside it in
+            // bridge.log, so a report shows both
+            final String ours = CombatRules.blockRefusal(combat, me);
+            final String said = ours != null ? ours : CombatRules.forgeWords(clean(errors));
+            System.err.println("VisionSort combat: blocks refused: Forge: " + clean(errors) + " | table: " + said);
+            return said;
         }
         in.selectButtonOK();
         return null;
@@ -905,8 +926,14 @@ final class HumanSeat {
      * ("can't block more attackers", "must block Prized Unicorn"), and anything else is the plain one.
      */
     private String why(final Card attacker, final Card blocker, final Combat combat) {
+        final String limit = CombatRules.setLimit(attacker, blocker, combat, me);
+        if (limit != null) {
+            return limit;                          // combatfix: Charging Rhino, Silent Arbiter
+        }
         if (!CombatUtil.canBeBlocked(attacker, combat, me) || unblockable(attacker, blocker)) {
-            return attacker.getName() + " can't be blocked";      // Phantom Warrior, Rogue's Passage (report #9)
+            // Phantom Warrior, Rogue's Passage (report #9); combatfix (sweep #8): landwalk says which
+            final String walk = CombatRules.landwalk(attacker, blocker);
+            return attacker.getName() + " can't be blocked" + (walk == null ? "" : ": it has " + walk);
         }
         if (attacker.hasKeyword(Keyword.FLYING) && !blocker.hasKeyword(Keyword.FLYING) && !blocker.hasKeyword(Keyword.REACH)) {
             return attacker.getName() + " has flying";
@@ -1539,7 +1566,8 @@ final class HumanSeat {
             final JsonObject not = new JsonObject();
             for (final JsonElement a : attackers) {
                 final Card attacker = game.findById(a.getAsInt());
-                if (!CombatUtil.canBlock(attacker, blocker, combat) && !afterLures(attacker, blocker, attackers, combat)) {
+                if (!CombatUtil.canBlock(attacker, blocker, combat) && !afterLures(attacker, blocker, attackers, combat)
+                        && !othersMeetLures(attacker, blocker, attackers, able, combat)) {
                     not.addProperty(String.valueOf(attacker.getId()), why(attacker, blocker, combat));
                 }
             }
@@ -1581,7 +1609,88 @@ final class HumanSeat {
         if (mustBlock.size() > 0) {
             f.add("must_block", mustBlock);
         }
+        // combatfix (design Decision 17): how many must block an attacker if any do (menace), so the table marks it
+        // and checks it before sending
+        final JsonObject min = new JsonObject();
+        for (final JsonElement a : attackers) {
+            final JsonObject n = CombatRules.minBlockers(game.findById(a.getAsInt()), me);
+            if (n != null) {
+                min.add(a.getAsString(), n);
+            }
+        }
+        if (min.size() > 0) {
+            f.add("min_blockers", min);
+        }
+        // combatfix (design Decision 20, sweep #12): why each of your creatures that can't block at all can't, so a
+        // click on it says so instead of nothing
+        final JsonObject cantAny = new JsonObject();
+        for (final Card c : me.getCreaturesInPlay()) {
+            if (!CombatUtil.canBlock(c, combat) && !attackers.isEmpty()) {
+                cantAny.addProperty(String.valueOf(c.getId()), CombatRules.cantBlockAny(c));
+            }
+        }
+        if (cantAny.size() > 0) {
+            f.add("cant_block_any", cantAny);
+        }
         send("blockers", "Declare blockers (or none)", f, in, List.of(), null, reuse);
+    }
+
+    /**
+     * Design Decision 13 (combatfix, sweep #2): whether `blocker` may block `attacker` once OTHER able creatures of
+     * yours meet the lures that a set number of blockers meet ("must be blocked if able": Canopy Stalker). Forge's
+     * canBlock(attacker, blocker, combat) asks with none of your blocks made, so while such a lure stands unblocked it
+     * refuses every other attacker to every creature - seen on real Forge (probe_lure.py): with Canopy Stalker and two
+     * Grizzly Bears attacking, all seven Llanowar Elves were offered only the Stalker. Only a pair refused for a
+     * requirement alone is tried; lures every able creature must block, and provoke, stay refused (another creature
+     * blocking doesn't meet them). The same try-and-undo as afterLures, with the same check that the combat is back as
+     * it was. A creature that's the only one able to block the lure stays refused: there is no other to try.
+     */
+    private boolean othersMeetLures(final Card attacker, final Card blocker, final JsonArray attackers, final JsonArray able,
+            final Combat combat) {
+        if (!CombatUtil.canBlock(blocker, combat) || !CombatUtil.canBeBlocked(attacker, combat, me)
+                || !CombatUtil.canBlock(attacker, blocker)) {
+            return false;                          // refused for more than a requirement
+        }
+        final String before = blockersOf(combat);
+        final List<Card[]> tried = new ArrayList<>();
+        final java.util.Set<Card> used = new java.util.HashSet<>(List.of(blocker));
+        for (final JsonElement e : attackers) {
+            final Card lure = game.findById(e.getAsInt());
+            if (lure == attacker) {
+                continue;
+            }
+            int need = CombatRules.othersNeeded(lure, blocker, combat);
+            for (final JsonElement o : able) {
+                if (need <= 0) {
+                    break;
+                }
+                final Card other = game.findById(o.getAsInt());
+                if (used.contains(other) || !CombatUtil.canBlock(lure, other, combat)) {
+                    continue;
+                }
+                combat.addBlocker(lure, other);
+                tried.add(new Card[] {other, lure});
+                used.add(other);
+                need--;
+            }
+        }
+        if (tried.isEmpty()) {
+            return false;
+        }
+        final boolean ok = CombatUtil.canBlock(attacker, blocker, combat);
+        for (int i = tried.size() - 1; i >= 0; i--) {
+            combat.removeBlockAssignment(tried.get(i)[1], tried.get(i)[0]);
+        }
+        if (!before.equals(blockersOf(combat))) {
+            throw new IllegalStateException("the others' lure try changed the combat: " + before + " -> " + blockersOf(combat));
+        }
+        if (ok) {
+            final java.util.StringJoiner names = new java.util.StringJoiner(", ");
+            tried.forEach(t -> names.add(t[0].getName() + " (" + t[0].getId() + ") on " + t[1].getName() + " (" + t[1].getId() + ")"));
+            System.err.println("VisionSort combat: " + blocker.getName() + " (" + blocker.getId() + ") may block "
+                    + attacker.getName() + " (" + attacker.getId() + ") once others block the lures: " + names);
+        }
+        return ok;
     }
 
     /**
@@ -1890,13 +1999,43 @@ final class HumanSeat {
         if (blocker == null) {
             return 0;
         }
+        if (blocker.isPlaneswalker() && !blocker.isCreature()) {
+            // combatfix (design Decision 12, sweep #6): trample over planeswalkers puts the planeswalker at the end of
+            // the blockers; its lethal amount is its loyalty less what's already assigned to it this step (702.19c).
+            // Forge's getLethalDamage is toughness-based: 0 for a planeswalker. Deathtouch doesn't shorten it (702.2c
+            // is about creatures).
+            return Math.max(0, blocker.getCurrentLoyalty() - blocker.getTotalAssignedDamage());
+        }
         final int need = Math.max(0, blocker.getLethalDamage());
         return deathtouch && need > 0 ? 1 : need;
     }
 
+    /** Forge's keyword for Butcher Orgg's "divided as you choose" (Combat.assignAttackersDamage reads the same). */
+    static final String DIVIDE = "You may assign CARDNAME's combat damage divided as you choose among "
+            + "defending player and/or any number of creatures they control.";
+
+    /** The attacker whose controller just said yes to dividing its damage as it chooses (HumanController), or -1. */
+    private volatile int dividing = -1;
+
+    /** HumanController: the answer to Forge's "divide <card>'s damage as you choose?" (combatfix, design Decision 11). */
+    void dividing(final Card c, final boolean yes) {
+        if (c != null && c.hasKeyword(DIVIDE)) {
+            dividing = yes ? c.getId() : -1;
+        }
+    }
+
     private Map<CardView, Integer> damage(final CardView attacker, final List<CardView> blockers, final int amount,
             final GameEntityView defender) {
-        final boolean trample = defender != null;
+        final Card source = game.findById(attacker.getId());
+        // combatfix (design Decision 11, sweep #1): trample from the attacker's keyword, as Forge's own dialog decides
+        // it (VAssignCombatDamage: defender != null && trample). Forge passes the defender for every attacker it asks
+        // about, and asks whenever two or more creatures block: reading "a defender was passed" as trample let a
+        // non-trampler's damage go to the player - seen on real Forge (probe.py double: Prized Unicorn, 3 to the
+        // player). Trample over planeswalkers is the same keyword. Damage divided as its controller chooses (Butcher
+        // Orgg, said yes to) may go to the player too, with no lethal-first rule.
+        final boolean trample = defender != null && source != null && source.hasKeyword(Keyword.TRAMPLE);
+        final boolean divide = defender != null && source != null && dividing == source.getId();
+        dividing = -1;
         final JsonObject f = new JsonObject();
         f.addProperty("card", attacker.getId());
         final JsonArray ids = new JsonArray();
@@ -1904,9 +2043,19 @@ final class HumanSeat {
         f.add("blockers", ids);
         f.addProperty("amount", amount);
         f.addProperty("trample", trample);
+        if (divide) {
+            f.addProperty("divide", true);
+        }
+        if (defender != null) {
+            final GameEntity who = defender instanceof PlayerView pv ? game.getPlayer(pv) : game.findById(defender.getId());
+            if (who != null) {
+                f.add("defender", ViewState.ref(seats, who));
+            }
+        }
+        System.err.println("VisionSort combat: damage from " + nameOf(attacker) + " (" + attacker.getId() + "): trample "
+                + trample + ", divide " + divide + ", defender " + (defender == null ? "none" : defender.getName()));
         // each blocker's lethal damage, in the blockers' order: what it must get before any goes past it (rule
-        // 702.19c - the user, 2026-11-26: fixed in 0.3.2; a person could trample over without killing a blocker)
-        final Card source = game.findById(attacker.getId());
+        // 702.19b - the user, 2026-11-26: fixed in 0.3.2; a person could trample over without killing a blocker)
         final boolean deathtouch = source != null && source.hasKeyword(Keyword.DEATHTOUCH);
         final Map<Integer, Integer> lethal = new HashMap<>();
         final JsonObject lethals = new JsonObject();                       // {"<blocker id>": n}
@@ -1928,7 +2077,7 @@ final class HumanSeat {
             if (sum < 0) {
                 return "Damage can't be negative";
             }
-            if (sum > 0 && !trample) {
+            if (sum > 0 && !trample && !divide) {
                 return "Only an attacker with trample assigns damage past its blockers";
             }
             final Map<Integer, Integer> given = new HashMap<>();
@@ -1947,7 +2096,7 @@ final class HumanSeat {
             if (sum != amount) {
                 return "Assign all " + amount + " damage";
             }
-            if (past > 0) {
+            if (past > 0 && trample && !divide) {
                 for (final CardView v : blockers) {
                     if (given.getOrDefault(v.getId(), 0) < lethal.get(v.getId())) {
                         return nameOf(v) + " needs " + lethal.get(v.getId()) + " (lethal damage) before any can go past it";
@@ -1963,7 +2112,8 @@ final class HumanSeat {
             int left = amount;
             for (int i = 0; i < blockers.size(); i++) {
                 final Card b = game.findById(blockers.get(i).getId());
-                final int kill = b == null ? 0 : deathtouch ? 1 : Math.max(0, b.getNetToughness() - b.getDamage());
+                final int kill = b == null ? 0 : b.isPlaneswalker() && !b.isCreature() ? lethal(b, false)
+                        : deathtouch ? 1 : Math.max(0, b.getNetToughness() - b.getDamage());
                 final int n = (i == blockers.size() - 1 && !trample) ? left : Math.min(left, kill);
                 out.put(blockers.get(i), n);
                 left -= n;

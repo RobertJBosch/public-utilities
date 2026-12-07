@@ -50,7 +50,7 @@ import forge.util.MyRandom;
  *
  *   {"cmd":"play_human", "id":1, "seed":7, "format":"Commander", "first":"<seat name>",
  *    "practice":{"redraws":true, "show_ai_hand":false},
- *    "stops":{"mine":["main1","blockers","main2"], "theirs":["blockers","end"], "ai_spells":true},
+ *    "stops":{"mine":["main1","blockers","main2"], "theirs":["blockers","end"], "ai_spells":true, "own_spells":false},
  *    "players":[{"name":"You", "deck":"X:/you.dck", "human":true},
  *               {"name":"AI", "deck":"X:/ai.dck", "profile":"Default", "settings":{...},
  *                "lookahead":"off", "mistakes":{...}}]}

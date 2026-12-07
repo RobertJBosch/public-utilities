@@ -497,6 +497,12 @@ final class ViewState {
             final JsonArray blockers = new JsonArray();
             combat.getBlockers(attacker).forEach(b -> blockers.add(b.getId()));
             at.add("blockers", blockers);
+            // combatfix (design Decision 15, sweep #3): blocked stays blocked when its blockers leave (removed, died
+            // in first-strike damage) - it deals no damage, or with trample all of it to the defender (702.19d).
+            // Sent only when true; not part of the checksum (StateSnapshot).
+            if (combat.isBlocked(attacker)) {
+                at.addProperty("blocked", true);
+            }
             a.add(at);
         }
         return a;

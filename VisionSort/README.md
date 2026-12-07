@@ -100,7 +100,7 @@ and talks to it over stdin / stdout.
   answer that doesn't parse is refused instead of ending the game. A watched game stopped at its time limit is a
   draw. The facts keep the combat that ends the game. Player-facing text: no Java exception names, the card named
   instead of "it".
-- 0.12.2: trample follows rule 702.19c. A combat-damage decision carries each blocker's lethal damage (`"lethal":
+- 0.12.2: trample follows rule 702.19b (lethal damage before trample; numbered 702.19c in older rules). A combat-damage decision carries each blocker's lethal damage (`"lethal":
   {"<blocker id>": n}`: Forge's count - toughness less damage already marked or assigned - and 1 from a deathtouch
   source), and an answer that sends damage past the blockers before each has it is refused. Forge splits freely
   among blockers here (its orderCombatants rule is off: no damage assignment order).
@@ -174,6 +174,29 @@ and talks to it over stdin / stdout.
     (Ghostly Prison) are not marked. When Forge settles a tax without asking you, the log says so ("You can't pay {1}
     for Rhystic Study, so ..."), and bridge.log has a `tax:` line for each tax asked and how it ended. A `stops`
     command may carry `skip_taxes` (the app's own choice; the bridge ignores it).
+- next (combatfix, for VisionSort 0.3.4: its combat rules sweep, and an optional stop for your own spells). Saves whose
+  answers covered the fixed cases may replay differently from there on; the rest replay as they were.
+  - Combat damage: `"trample"` is true only for an attacker with trample (or trample over planeswalkers) - Forge
+    passes the defender for every attacker it asks about, and a non-trampler blocked by two or more creatures could
+    send damage to the player. A new `"divide": true` marks damage divided as its controller chooses (Butcher Orgg,
+    when they said yes), which may go to the player with no lethal-first rule, and `"defender"` (a player or card
+    reference) names who gets the damage past the blockers. A planeswalker in the blockers (trample over
+    planeswalkers) has its loyalty less damage already assigned as its lethal amount, and Auto gives it that.
+    Lethal damage before trample is rule 702.19b (702.19c is trample over planeswalkers).
+  - Blocking: `"cant_block"` no longer refuses every other attacker to your creatures while a lure that one or two
+    blockers meet ("must be blocked if able": Canopy Stalker) stands unblocked, when other creatures of yours could
+    meet it. A blockers decision may have `"min_blockers"` (`{"<attacker id>": {"n": 2, "why": "menace"}}`, or the
+    ability's words) and `"cant_block_any"` (`{"<creature id>": "Grizzly Bears is tapped"}`, "Pacifism: enchanted
+    creature can't attack or block", "... can't block this combat"). A refused set of blocks is said in plain words
+    from Forge's state ("Foriysian Brigade must block Prized Unicorn", "Boggart Brute has menace: block it with two or
+    more creatures, or none", "Mogg Flunkies can't block alone"), with Forge's own text beside it in bridge.log. A
+    card's own "can't block" words name it once ("Battlefield Percher can block only creatures with flying"), and
+    landwalk is named ("Bog Raiders can't be blocked: it has swampwalk").
+  - The state's attacks have `"blocked": true` when Forge counts an attacker blocked, sent only then: one whose
+    blockers all left stays blocked.
+  - Stops: `"own_spells": true` gives you priority with your own spell, ability or trigger on top of the stack, to
+    respond to it (Forge gives the caster priority again; the bridge passed it). Absent means off, as before; it is
+    kept in the answers with the other stops.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:

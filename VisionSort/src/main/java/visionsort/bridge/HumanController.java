@@ -45,6 +45,22 @@ final class HumanController extends PlayerControllerHuman {
         return forced != null ? forced : super.chooseStartingPlayer(isFirstGame);
     }
 
+    /**
+     * combatfix (design Decision 11): Forge asks "divide <card>'s combat damage as you choose?" (Butcher Orgg) here,
+     * just before the damage it divides; the seat keeps the answer, so the damage decision says it may go to the
+     * defending player. Asked and answered as always - this only notes the answer.
+     */
+    @Override
+    public boolean confirmStaticApplication(final Card hostCard, final forge.game.player.PlayerActionConfirmMode mode,
+            final String message, final String logic) {
+        final boolean yes = super.confirmStaticApplication(hostCard, mode, message, logic);
+        final HumanSeat seat = owner.seat();
+        if (seat != null && mode == forge.game.player.PlayerActionConfirmMode.AlternativeDamageAssignment) {
+            seat.dividing(hostCard, yes);
+        }
+        return yes;
+    }
+
     @Override
     public boolean mulliganKeepHand(final Player mulliganingPlayer, final int cardsToReturn) {
         while (true) {
