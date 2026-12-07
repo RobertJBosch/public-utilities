@@ -53,7 +53,8 @@ import forge.item.IPaperCard;
  * An unchanged card's object is as before but for its keywords' wording.
  *
  * Everything here only reads the game (0.14.0's available mana included: Forge's AI asks the same of
- * every player as it plays), so what a seat is shown never changes the game, its checksums or its replays.
+ * every player as it plays; canMake sets each mana ability's activating player, as that estimate itself does), so
+ * what a seat is shown never changes the game, its checksums or its replays.
  */
 final class ViewState {
     private static final ZoneType[] ZONES = {ZoneType.Hand, ZoneType.Battlefield, ZoneType.Graveyard,

@@ -1543,7 +1543,8 @@ final class HumanSeat {
     }
 
     /** The blockers decision: what attacks you, who can block, cant_block (0.15.0; with afterLures' try for a creature
-     *  that blocks several), and (combat-requirements) block_most / must_be_blocked / must_block. */
+     *  that blocks several, and combatfix's othersMeetLures), (combat-requirements) block_most / must_be_blocked /
+     *  must_block, and (combatfix) min_blockers / cant_block_any. */
     private void blockers(final Input in, final int reuse) {
         final Combat combat = game.getCombat();
         final JsonArray attackers = new JsonArray();
@@ -1702,8 +1703,9 @@ final class HumanSeat {
      * asks with none of your blocks made, so with a lure attacking it refuses every other attacker to a creature
      * that could block both. The try adds those blocks to the combat, asks again and takes them out; the combat must
      * then hold exactly the blockers it held before (per attacker, in order) - anything else would part a saved game
-     * from its replay, so it throws rather than play on. A creature that blocks one keeps Forge's answer, which is
-     * right for it.
+     * from its replay. If it doesn't, it throws: deliver() then says the choice couldn't be shown and confirms the
+     * blocks as they are, which would be the try's (never seen; a finding of the 0.3.4 sweep).
+     * A creature that blocks one keeps Forge's answer, which is right for it.
      */
     private boolean afterLures(final Card attacker, final Card blocker, final JsonArray attackers, final Combat combat) {
         final int most = CombatRules.blockMost(blocker);
