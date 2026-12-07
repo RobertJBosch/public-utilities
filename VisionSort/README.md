@@ -127,8 +127,9 @@ and talks to it over stdin / stdout.
   still checked when the blocks are answered, as before. A refusal of a block now always gives its reason. A
   `play_human` request without stops stops at your declare-blockers step too (`"mine": ["main1", "blockers",
   "main2"]`). All of it only reads the game: seeds, checksums and replays are unchanged.
-- 0.16.0: four additions for VisionSort's play table. All of them only read the game: seeds, checksums and replays are
-  unchanged.
+- 0.16.0: for VisionSort 0.3.4's play table: four additions, its combat rules sweep, and an optional stop for your own
+  spells. The four additions only read the game: seeds, checksums and replays are unchanged. Saves whose answers
+  covered the combat cases fixed below may replay differently from there on; the rest replay as they were.
   - Every play Forge allows (VisionSort's report #11: Ragavan, Nimble Pilferer exiled an opponent's Rose, Cutthroat
     Raider that the human player could then cast, and it was never offered). A priority decision's actions now include
     the plays on other players' cards that Forge lets you make - a may-play permission for you, or an ability any
@@ -174,8 +175,6 @@ and talks to it over stdin / stdout.
     (Ghostly Prison) are not marked. When Forge settles a tax without asking you, the log says so ("You can't pay {1}
     for Rhystic Study, so ..."), and bridge.log has a `tax:` line for each tax asked and how it ended. A `stops`
     command may carry `skip_taxes` (the app's own choice; the bridge ignores it).
-- next (combatfix, for VisionSort 0.3.4: its combat rules sweep, and an optional stop for your own spells). Saves whose
-  answers covered the fixed cases may replay differently from there on; the rest replay as they were.
   - Combat damage: `"trample"` is true only for an attacker with trample (or trample over planeswalkers) - Forge
     passes the defender for every attacker it asks about, and a non-trampler blocked by two or more creatures could
     send damage to the player. A new `"divide": true` marks damage divided as its controller chooses (Butcher Orgg,
@@ -197,6 +196,8 @@ and talks to it over stdin / stdout.
   - Stops: `"own_spells": true` gives you priority with your own spell, ability or trigger on top of the stack, to
     respond to it (Forge gives the caster priority again; the bridge passed it). Absent means off, as before; it is
     kept in the answers with the other stops.
+  - The `ready` message has `"bridge"`: the jar's own version (from its manifest), so a save names the bridge that
+    played it. bridge.log has a line for every refused answer, with the decision and why.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
