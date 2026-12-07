@@ -290,8 +290,10 @@ final class CombatRules {
                     continue;
                 }
                 if (st.getKeyword() != null) {
-                    final String kw = st.getKeyword().getOriginal();
-                    final String words = kw.startsWith("Protection from ") ? kw : st.getKeyword().getKeyword().toString();
+                    // protection by its title: "Protection:Creature" is "Protection from creature" (VisionSort says
+                    // it in the plural), not the bare keyword "Protection"
+                    final String words = st.getKeyword().getKeyword() == Keyword.PROTECTION
+                            ? st.getKeyword().getTitle() : st.getKeyword().getKeyword().toString();
                     return attacker.getName() + " has " + words.toLowerCase(java.util.Locale.ROOT);
                 }
                 final String desc = st.getParam("Description");
