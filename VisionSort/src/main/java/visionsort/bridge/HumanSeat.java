@@ -671,6 +671,15 @@ final class HumanSeat {
                 if (i < 0 || i >= p.options().size()) {
                     return "There's no action " + i;
                 }
+                // One listed as not playable now ("why") is refused with its why, as Forge's own table never offers it:
+                // Forge's priority input takes any ability and finds out only while playing it, so the try failed with
+                // nothing said and priority came again as a new decision (seen, 2026-12-07: the random test player
+                // chose a tapped Crashing Drawbridge's {T} 671 times; VisionSort's table sent one on a second click or
+                // a drag) - and Forge's play doesn't ask again everything its offer asked (an activation limit).
+                final JsonObject listed = p.decision().getAsJsonArray("actions").get(i).getAsJsonObject();
+                if (listed.has("why")) {
+                    return "Forge won't play that now: " + listed.get("why").getAsString();
+                }
                 final Object o = p.options().get(i);
                 final SpellAbility sa = o instanceof Reask r ? reask(r) : (SpellAbility) o;
                 return sa != null && in.selectAbility(sa) ? null : "Forge won't play that now";
