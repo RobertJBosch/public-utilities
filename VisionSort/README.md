@@ -198,6 +198,13 @@ and talks to it over stdin / stdout.
     kept in the answers with the other stops.
   - The `ready` message has `"bridge"`: the jar's own version (from its manifest), so a save names the bridge that
     played it. bridge.log has a line for every refused answer, with the decision and why.
+- 0.16.1: a priority play listed as not playable now (`"playable": false`, with its why) is refused with that why
+  ("Forge won't play that now: <why>"), and the same decision is asked again. The bridge used to take it: Forge's priority input finds out only while playing it, so the try failed
+  with nothing said and priority came again as a new decision - or, where Forge's play doesn't ask again what its
+  offer asked, the play went through (Rootwalla's "Activate only once each turn", activated twice: a 6/6). The
+  protocol is unchanged: such an answer gets the refusal any wrong answer gets. Also a tidy of the combat and statics
+  code that changes no decision, action number, word or checksum. Seeds, checksums and replays are unchanged: no saved
+  game in VisionSort's replay corpus plays such an action, and its 43 files replay as on 0.16.0.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
