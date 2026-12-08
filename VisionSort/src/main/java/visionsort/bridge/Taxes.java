@@ -46,7 +46,6 @@ import java.util.regex.Pattern;
  * the table tells what's left of this tax from the next one). Working it out changes nothing in the game.
  */
 final class Taxes {
-    private static final Pattern CARD_ID = Pattern.compile("\\s*\\(\\d+\\)");
     /** "If the player doesn't, you create a Treasure token" (Smothering Tithe: its token effect has no stack text). */
     private static final Pattern IF_NOT = Pattern.compile(
             "(?i)\\bif (?:the|that) player (?:doesn't|does not|didn't)(?: pay)?,\\s*([^.(]+)");
@@ -150,7 +149,7 @@ final class Taxes {
 
     /** Forge's stack text, tidied: " Taxes draws a card." -> "Taxes draws a card". */
     private static String tidy(final String s) {
-        String out = CARD_ID.matcher(HumanSeat.clean(s)).replaceAll("").trim();
+        String out = HumanSeat.withoutIds(HumanSeat.clean(s)).trim();
         while (out.endsWith(".")) {
             out = out.substring(0, out.length() - 1).trim();
         }

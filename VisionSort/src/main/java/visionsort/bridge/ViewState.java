@@ -59,8 +59,9 @@ import forge.item.IPaperCard;
 final class ViewState {
     private static final ZoneType[] ZONES = {ZoneType.Hand, ZoneType.Battlefield, ZoneType.Graveyard,
             ZoneType.Exile, ZoneType.Command};
-    private static final String[] COLORS = {"W", "U", "B", "R", "G", "C"};
-    private static final byte[] COLOR_BYTES = {MagicColor.WHITE, MagicColor.BLUE, MagicColor.BLACK,
+    /** The mana colors the protocol names, and Forge's bytes for them (a pool, can_make, the payment's pool). */
+    static final String[] COLORS = {"W", "U", "B", "R", "G", "C"};
+    static final byte[] COLOR_BYTES = {MagicColor.WHITE, MagicColor.BLUE, MagicColor.BLACK,
             MagicColor.RED, MagicColor.GREEN, MagicColor.COLORLESS};
     /**
      * The keywords the table marks on a card (Forge has ~200; these change how you play against it), each by its
@@ -78,10 +79,10 @@ final class ViewState {
      * which aren't in a card's keyword list or its ability text - the names the table shows them by.
      */
     private static final String[][] SHOWN_HIDDEN = {
-            {"All creatures able to block CARDNAME do so.", "Lure"},
-            {"CARDNAME must be blocked if able.", "Must be blocked"},
-            {"CARDNAME must be blocked by exactly one creature if able.", "Must be blocked"},
-            {"CARDNAME must be blocked by two or more creatures if able.", "Must be blocked"}};
+            {CombatRules.LURE_ALL, "Lure"},
+            {CombatRules.LURE_IF_ABLE, "Must be blocked"},
+            {CombatRules.LURE_ONE, "Must be blocked"},
+            {CombatRules.LURE_TWO, "Must be blocked"}};
     /** The cards whose current text couldn't be read, by game: each is logged once, not on every state. */
     private static final java.util.Set<String> UNREADABLE = java.util.concurrent.ConcurrentHashMap.newKeySet();
 

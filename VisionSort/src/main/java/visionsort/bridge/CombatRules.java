@@ -29,7 +29,6 @@ import forge.game.staticability.StaticAbility;
 import forge.game.staticability.StaticAbilityCantAttackBlock;
 import forge.game.staticability.StaticAbilityMode;
 import forge.game.staticability.StaticAbilityMustBlock;
-import forge.game.zone.ZoneType;
 import org.apache.commons.lang3.tuple.Pair;
 
 /**
@@ -93,21 +92,19 @@ final class CombatRules {
         if (c.isGoaded()) {
             why.add("goaded by " + names(c.getGoaded()));
         }
-        for (final Card host : c.getGame().getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
-            for (final StaticAbility st : host.getStaticAbilities()) {
-                if (!st.checkConditions(StaticAbilityMode.MustAttack) || !st.matchesValidParam("ValidCreature", c)) {
-                    continue;
-                }
-                if (st.hasParam("MustAttack")) {
-                    final StringJoiner who = new StringJoiner(" or ");
-                    forge.game.ability.AbilityUtils.getDefinedEntities(host, st.getParam("MustAttack"), st)
-                            .forEach(e -> who.add(e.getName()));
-                    why.add(host.getName() + ": attack " + who);
-                } else {
-                    why.add(host.equals(c) ? "it attacks each combat if able" : host.getName() + ": attacks each combat if able");
-                }
+        Statics.each(c.getGame(), (host, st) -> {
+            if (!st.checkConditions(StaticAbilityMode.MustAttack) || !st.matchesValidParam("ValidCreature", c)) {
+                return;
             }
-        }
+            if (st.hasParam("MustAttack")) {
+                final StringJoiner who = new StringJoiner(" or ");
+                forge.game.ability.AbilityUtils.getDefinedEntities(host, st.getParam("MustAttack"), st)
+                        .forEach(e -> who.add(e.getName()));
+                why.add(host.getName() + ": attack " + who);
+            } else {
+                why.add(host.equals(c) ? "it attacks each combat if able" : host.getName() + ": attacks each combat if able");
+            }
+        });
         return why.length() == 0 ? "the rules require it" : why.toString();
     }
 
@@ -153,25 +150,26 @@ final class CombatRules {
         if (c.isGoaded() && (!(d instanceof Player p) || c.isGoadedBy(p))) {
             return "Goaded by " + names(c.getGoaded()) + ": attack another player";
         }
-        for (final Card host : c.getGame().getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
-            for (final StaticAbility st : host.getStaticAbilities()) {
-                if (!st.checkConditions(StaticAbilityMode.CantAttack)
-                        || !StaticAbilityCantAttackBlock.applyCantAttackAbility(st, c, d)) {
-                    continue;
-                }
-                if (st.hasParam("DefenderNotNearestToYouInChosenDirection") && host.getChosenDirection() != null) {
-                    final Player only = nearest(c.getController(), host.getChosenDirection());
-                    return host.getName() + ": attack only " + only.getName() + " (" + direction(host) + ")";
-                }
-                if (st.isKeyword(Keyword.DEFENDER)) {
-                    return c.getName() + " has defender";
-                }
-                if (host.equals(c)) {
-                    return c.getName() + " can't attack " + d.getName();
-                }
-                return host.getName() + ": " + ("Creature".equals(st.getParam("ValidCard")) ? "creatures can't attack "
-                        : "can't attack ") + d.getName();
+        final String named = Statics.first(c.getGame(), (host, st) -> {
+            if (!st.checkConditions(StaticAbilityMode.CantAttack)
+                    || !StaticAbilityCantAttackBlock.applyCantAttackAbility(st, c, d)) {
+                return null;
             }
+            if (st.hasParam("DefenderNotNearestToYouInChosenDirection") && host.getChosenDirection() != null) {
+                final Player only = nearest(c.getController(), host.getChosenDirection());
+                return host.getName() + ": attack only " + only.getName() + " (" + direction(host) + ")";
+            }
+            if (st.isKeyword(Keyword.DEFENDER)) {
+                return c.getName() + " has defender";
+            }
+            if (host.equals(c)) {
+                return c.getName() + " can't attack " + d.getName();
+            }
+            return host.getName() + ": " + ("Creature".equals(st.getParam("ValidCard")) ? "creatures can't attack "
+                    : "can't attack ") + d.getName();
+        });
+        if (named != null) {
+            return named;
         }
         if (c.hasKeyword("CARDNAME can't attack.") || c.hasKeyword("CARDNAME can't attack or block.")) {
             return c.getName() + " can't attack";
@@ -196,13 +194,11 @@ final class CombatRules {
             return null;
         }
         final JsonArray from = new JsonArray();
-        for (final Card host : game.getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
-            for (final StaticAbility st : host.getStaticAbilities()) {
-                if (st.getAttackCost(c, d, List.of()) != null && !from.contains(new com.google.gson.JsonPrimitive(host.getName()))) {
-                    from.add(host.getName());
-                }
+        Statics.each(game, (host, st) -> {
+            if (st.getAttackCost(c, d, List.of()) != null && !from.contains(new com.google.gson.JsonPrimitive(host.getName()))) {
+                from.add(host.getName());
             }
-        }
+        });
         final JsonObject o = new JsonObject();
         o.addProperty("cost", costText(cost));
         o.add("from", from);
@@ -225,30 +221,50 @@ final class CombatRules {
         return 1 + Math.max(0, c.canBlockAdditional());
     }
 
+    // The lure family as Forge grants it: hidden keywords (Lure's own, Canopy Stalker's...) and two keyword forms of
+    // a card's own ("MustBeBlockedByAll", "MustBeBlockedBy <kind>"). ViewState marks the hidden ones on a card.
+    static final String LURE_ALL = "All creatures able to block CARDNAME do so.";
+    static final String LURE_IF_ABLE = "CARDNAME must be blocked if able.";
+    static final String LURE_ONE = "CARDNAME must be blocked by exactly one creature if able.";
+    static final String LURE_TWO = "CARDNAME must be blocked by two or more creatures if able.";
+    private static final String BY_ALL = "MustBeBlockedByAll";
+    private static final String BY_KIND = "MustBeBlockedBy ";
+
     /** Why `attacker` must be blocked, or null: its lure keywords, as CombatUtil.mustBlockAnAttacker reads them. */
     static String mustBeBlocked(final Card attacker) {
-        if (attacker.hasStartOfKeyword("All creatures able to block CARDNAME do so.")) {
+        if (attacker.hasStartOfKeyword(LURE_ALL)) {
             return "Must be blocked by every creature able to";
         }
-        if (attacker.hasStartOfKeyword("CARDNAME must be blocked by exactly one creature if able.")) {
+        if (attacker.hasStartOfKeyword(LURE_ONE)) {
             return "Must be blocked by exactly one creature if able";
         }
-        if (attacker.hasStartOfKeyword("CARDNAME must be blocked by two or more creatures if able.")) {
+        if (attacker.hasStartOfKeyword(LURE_TWO)) {
             return "Must be blocked by two or more creatures if able";
         }
-        if (attacker.hasStartOfKeyword("CARDNAME must be blocked if able.")) {
+        if (attacker.hasStartOfKeyword(LURE_IF_ABLE)) {
             return "Must be blocked if able";
         }
-        for (final var k : attacker.getKeywords()) {
+        final String kw = keyword(attacker, BY_ALL, BY_KIND);
+        return kw == null ? null : kw.startsWith(BY_ALL) ? "Must be blocked by every creature able to" : "Must be blocked if able";
+    }
+
+    /** The first of the card's keywords, in its order, that starts with one of `starts`, or null. */
+    private static String keyword(final Card c, final String... starts) {
+        for (final var k : c.getKeywords()) {
             final String kw = k.getOriginal();
-            if (kw.startsWith("MustBeBlockedByAll")) {
-                return "Must be blocked by every creature able to";
-            }
-            if (kw.startsWith("MustBeBlockedBy ")) {
-                return "Must be blocked if able";
+            for (final String s : starts) {
+                if (kw.startsWith(s)) {
+                    return kw;
+                }
             }
         }
         return null;
+    }
+
+    /** Whether `blocker` is required to block `attacker` if it can: the attacker is a lure, or a card makes this
+     *  blocker block it (provoke). Each caller asks Forge's canBlock its own way. */
+    static boolean lureFor(final Card attacker, final Card blocker) {
+        return mustBeBlocked(attacker) != null || blocker.getMustBlockCards().contains(attacker);
     }
 
     /** Why `blocker` must block, or null: "blocks each combat if able" (Watchdog), "Must block <attacker> if able". */
@@ -264,13 +280,11 @@ final class CombatRules {
             why.add("Must block " + which + " if able");
         }
         if (StaticAbilityMustBlock.blocksEachCombatIfAble(blocker)) {
-            for (final Card host : blocker.getGame().getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
-                for (final StaticAbility st : host.getStaticAbilities()) {
-                    if (st.checkConditions(StaticAbilityMode.MustBlock) && StaticAbilityMustBlock.applyBlocksEachCombatIfAble(st, blocker)) {
-                        why.add(host.equals(blocker) ? "blocks each combat if able" : host.getName() + ": blocks each combat if able");
-                    }
+            Statics.each(blocker.getGame(), (host, st) -> {
+                if (st.checkConditions(StaticAbilityMode.MustBlock) && StaticAbilityMustBlock.applyBlocksEachCombatIfAble(st, blocker)) {
+                    why.add(host.equals(blocker) ? "blocks each combat if able" : host.getName() + ": blocks each combat if able");
                 }
-            }
+            });
         }
         return why.length() == 0 ? null : why.toString();
     }
@@ -281,36 +295,31 @@ final class CombatRules {
      * ("Juggernaut can't be blocked by Walls"; another card's: "<card>: <its words>").
      */
     static String namedCantBlock(final Card attacker, final Card blocker) {
-        final List<Card> sources = new ArrayList<>(List.of(attacker, blocker));
-        sources.addAll(attacker.getGame().getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES));
-        for (final Card host : sources) {
-            for (final StaticAbility st : host.getStaticAbilities()) {
-                if (!st.checkConditions(StaticAbilityMode.CantBlockBy)
-                        || !StaticAbilityCantAttackBlock.applyCantBlockByAbility(st, attacker, blocker)) {
-                    continue;
-                }
-                if (st.getKeyword() != null) {
-                    // a typed protection by its title: "Protection:Creature" is "Protection from creature" (VisionSort
-                    // says it in the plural), not the bare keyword "Protection"; "Protection from white" as written
-                    // (its title isn't: the real-Forge tier's Black Knight)
-                    final String kw = st.getKeyword().getOriginal();
-                    final String words = kw.startsWith("Protection from ") ? kw
-                            : st.getKeyword().getKeyword() == Keyword.PROTECTION ? st.getKeyword().getTitle()
-                            : st.getKeyword().getKeyword().toString();
-                    return attacker.getName() + " has " + words.toLowerCase(java.util.Locale.ROOT);
-                }
-                final String desc = st.getParam("Description");
-                if (desc == null || desc.isBlank()) {
-                    return host.getName() + " doesn't allow it";
-                }
-                // combatfix (sweep #8): words about their own card ("CARDNAME can block only creatures with flying")
-                // name it already - seen: "Battlefield Percher: Battlefield Percher can block only creatures with
-                // flying". Another card's words still lead with that card.
-                final String said = desc.replace("CARDNAME", host.getName()).replaceAll("\\.$", "");
-                return host.equals(attacker) || desc.contains("CARDNAME") ? said : host.getName() + ": " + said;
+        return Statics.first(attacker.getGame(), (host, st) -> {
+            if (!st.checkConditions(StaticAbilityMode.CantBlockBy)
+                    || !StaticAbilityCantAttackBlock.applyCantBlockByAbility(st, attacker, blocker)) {
+                return null;
             }
-        }
-        return null;
+            if (st.getKeyword() != null) {
+                // a typed protection by its title: "Protection:Creature" is "Protection from creature" (VisionSort
+                // says it in the plural), not the bare keyword "Protection"; "Protection from white" as written
+                // (its title isn't: the real-Forge tier's Black Knight)
+                final String kw = st.getKeyword().getOriginal();
+                final String words = kw.startsWith("Protection from ") ? kw
+                        : st.getKeyword().getKeyword() == Keyword.PROTECTION ? st.getKeyword().getTitle()
+                        : st.getKeyword().getKeyword().toString();
+                return attacker.getName() + " has " + words.toLowerCase(java.util.Locale.ROOT);
+            }
+            final String desc = st.getParam("Description");
+            if (desc == null || desc.isBlank()) {
+                return host.getName() + " doesn't allow it";
+            }
+            // combatfix (sweep #8): words about their own card ("CARDNAME can block only creatures with flying")
+            // name it already - seen: "Battlefield Percher: Battlefield Percher can block only creatures with
+            // flying". Another card's words still lead with that card.
+            final String said = desc.replace("CARDNAME", host.getName()).replaceAll("\\.$", "");
+            return host.equals(attacker) || desc.contains("CARDNAME") ? said : host.getName() + ": " + said;
+        }, attacker, blocker);
     }
 
     /**
@@ -349,15 +358,8 @@ final class CombatRules {
 
     /** The words of a MinMaxBlocker ability with `param` ("Min" / "Max") that applies to `attacker`, or null. */
     private static String minMaxWhy(final Card attacker, final String param) {
-        for (final Card host : attacker.getGame().getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
-            for (final StaticAbility st : host.getStaticAbilities()) {
-                if (st.checkConditions(StaticAbilityMode.MinMaxBlocker) && st.hasParam(param)
-                        && st.matchesValidParam("ValidCard", attacker)) {
-                    return said(host, st);
-                }
-            }
-        }
-        return null;
+        return Statics.first(attacker.getGame(), (host, st) -> st.checkConditions(StaticAbilityMode.MinMaxBlocker)
+                && st.hasParam(param) && st.matchesValidParam("ValidCard", attacker) ? said(host, st) : null);
     }
 
     /** An ability's description in the table's words: its own card named in it, another card's in front of it. */
@@ -388,16 +390,9 @@ final class CombatRules {
         if (c.hasKeyword("CARDNAME can't block.") || c.hasKeyword("CARDNAME can't attack or block.")) {
             return c.getName() + " can't block";
         }
-        final List<Card> hosts = new ArrayList<>(List.of(c));
-        hosts.addAll(c.getGame().getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES));
-        for (final Card host : hosts) {
-            for (final StaticAbility st : host.getStaticAbilities()) {
-                if (st.checkConditions(StaticAbilityMode.CantBlock) && StaticAbilityCantAttackBlock.applyCantBlockAbility(st, c)) {
-                    return said(host, st);
-                }
-            }
-        }
-        return c.getName() + " can't block this combat";
+        final String named = Statics.first(c.getGame(), (host, st) -> st.checkConditions(StaticAbilityMode.CantBlock)
+                && StaticAbilityCantAttackBlock.applyCantBlockAbility(st, c) ? said(host, st) : null, c);
+        return named != null ? named : c.getName() + " can't block this combat";
     }
 
     /**
@@ -406,29 +401,20 @@ final class CombatRules {
      * able creature must block it, or a creature must block it itself (provoke) - only the creature blocking counts.
      */
     static int othersNeeded(final Card lure, final Card blocker, final Combat combat) {
-        if (lure.hasStartOfKeyword("All creatures able to block CARDNAME do so.") || blocker.getMustBlockCards().contains(lure)) {
+        if (lure.hasStartOfKeyword(LURE_ALL) || blocker.getMustBlockCards().contains(lure)) {
             return 0;
         }
         final int has = combat.getBlockers(lure).size();
-        for (final var k : lure.getKeywords()) {
-            final String kw = k.getOriginal();
-            if (kw.startsWith("MustBeBlockedByAll")) {
-                return 0;
-            }
+        if (keyword(lure, BY_ALL) != null) {
+            return 0;
         }
-        if (lure.hasStartOfKeyword("CARDNAME must be blocked by two or more creatures if able.")) {
+        if (lure.hasStartOfKeyword(LURE_TWO)) {
             return Math.max(0, 2 - has);
         }
-        if (lure.hasStartOfKeyword("CARDNAME must be blocked by exactly one creature if able.")
-                || lure.hasStartOfKeyword("CARDNAME must be blocked if able.")) {
+        if (lure.hasStartOfKeyword(LURE_ONE) || lure.hasStartOfKeyword(LURE_IF_ABLE)) {
             return has == 0 ? 1 : 0;
         }
-        for (final var k : lure.getKeywords()) {
-            if (k.getOriginal().startsWith("MustBeBlockedBy ")) {
-                return 1;                       // a creature of the kind it names (the try asks Forge which)
-            }
-        }
-        return 0;
+        return keyword(lure, BY_KIND) != null ? 1 : 0;     // a creature of the kind it names (the try asks Forge which)
     }
 
     /**
@@ -472,8 +458,7 @@ final class CombatRules {
             if (CombatUtil.mustBlockAnAttacker(blocker, combat, free)) {
                 final List<Card> lures = new ArrayList<>();
                 for (final Card a : combat.getAttackers()) {
-                    if ((mustBeBlocked(a) != null || blocker.getMustBlockCards().contains(a)) && CombatUtil.canBlock(a, blocker)
-                            && !combat.isBlocking(blocker, a)) {
+                    if (lureFor(a, blocker) && CombatUtil.canBlock(a, blocker) && !combat.isBlocking(blocker, a)) {
                         lures.add(a);
                     }
                 }
@@ -568,13 +553,11 @@ final class CombatRules {
     /** "Only one creature can block this combat: Silent Arbiter". */
     private static String onlyBlock(final int most, final Player defending) {
         final StringJoiner from = new StringJoiner(" and ");
-        for (final Card host : defending.getGame().getCardsIn(ZoneType.STATIC_ABILITIES_SOURCE_ZONES)) {
-            for (final StaticAbility st : host.getStaticAbilities()) {
-                if (st.checkConditions(StaticAbilityMode.BlockRestrict) && st.matchesValidParam("ValidDefender", defending)) {
-                    from.add(host.getName());
-                }
+        Statics.each(defending.getGame(), (host, st) -> {
+            if (st.checkConditions(StaticAbilityMode.BlockRestrict) && st.matchesValidParam("ValidDefender", defending)) {
+                from.add(host.getName());
             }
-        }
+        });
         return (most == 1 ? "Only one creature can" : "Only " + count(most) + " creatures can") + " block this combat"
                 + (from.length() > 0 ? ": " + from : "");
     }
@@ -608,7 +591,7 @@ final class CombatRules {
      * plural fixed ("1 creatures").
      */
     static String forgeWords(final String forge) {
-        return forge.replaceAll("\\s*\\(\\d+\\)", "").replaceAll("\\b1 creatures\\b", "1 creature").replaceAll("\\.$", "").trim();
+        return HumanSeat.withoutIds(forge).replaceAll("\\b1 creatures\\b", "1 creature").replaceAll("\\.$", "").trim();
     }
 
     // --- the state ---------------------------------------------------------------------------------------------

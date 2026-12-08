@@ -56,7 +56,8 @@ import java.util.Random;
 final class Affordable {
     enum Verdict { YES, NO, UNSURE }
 
-    private static final ZoneType[] MANA_ZONES = {ZoneType.Hand, ZoneType.Battlefield, ZoneType.Graveyard,
+    /** Where a card that pays mana may be (HumanSeat's payment offers the same sources). */
+    static final ZoneType[] MANA_ZONES = {ZoneType.Hand, ZoneType.Battlefield, ZoneType.Graveyard,
             ZoneType.Exile, ZoneType.Command};
     private static final String[] COLORS = {"W", "U", "B", "R", "G"};
 
