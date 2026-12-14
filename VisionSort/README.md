@@ -215,7 +215,10 @@ and talks to it over stdin / stdout.
   A morph turned face up, a copy and a meld card are not transforms. The lines are part of the game's log, so a
   resumed, walked-back, watched or replayed game, and a Test game's log, have them too. Seeds, checksums and replays
   are unchanged: writing to the log fires no game event and the checksums never read it (the checksum's own label for
-  day / night is the other way round - "day" at night - and stays so, for saved games' checksums).
+  day / night is the other way round - "day" at night - and stays so, for saved games' checksums). The state also says
+  who has the initiative (`"initiative"`: a seat or null, as `"monarch"`), and each player's city's blessing
+  (`"blessing"`: true / false) and speed (`"speed"`: 0 for none yet, then 1-4), read as the checksums read them, for
+  VisionSort's seat panels.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:

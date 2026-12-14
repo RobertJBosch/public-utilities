@@ -53,7 +53,8 @@ import forge.item.IPaperCard;
  * An unchanged card's object is as before but for its keywords' wording.
  *
  * 0.17.0: "day" - "day" / "night" once the game has day and night, null before (DayNightLog writes the log's
- * lines for its changes).
+ * lines for its changes); "initiative" - the seat that has it, as "monarch"; each player's "blessing" (the city's
+ * blessing) and "speed" (0-4).
  *
  * Everything here only reads the game (0.14.0's available mana included: Forge's AI asks the same of
  * every player as it plays; canMake sets each mana ability's activating player, as that estimate itself does), so
@@ -100,6 +101,7 @@ final class ViewState {
         s.add("active", seat(seats, game.getPhaseHandler().getPlayerTurn()));
         s.add("priority", seat(seats, game.getPhaseHandler().getPriorityPlayer()));
         s.add("monarch", seat(seats, game.getMonarch()));
+        s.add("initiative", seat(seats, game.getHasInitiative()));   // 0.17.0: who has it, as the monarch is said
         // 0.17.0: day / night, null until the game has it. Through isDay() / isNight(): Forge's own Boolean is true
         // at night, and StateSnapshot's label for it is the other way round (kept for its checksums)
         s.addProperty("day", game.isDay() ? "day" : game.isNight() ? "night" : null);
@@ -201,6 +203,9 @@ final class ViewState {
                 .forEach(x -> counters.addProperty(x.getElement().getName(), x.getCount()));
         o.add("counters", counters);
         o.add("can_make", canMake(p));
+        // 0.17.0: the city's blessing (once had, never lost) and speed (0 = none yet, then 1-4), for the seat panels
+        o.addProperty("blessing", p.hasBlessing());
+        o.addProperty("speed", p.getSpeed());
         return o;
     }
 
