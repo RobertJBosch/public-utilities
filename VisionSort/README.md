@@ -205,6 +205,17 @@ and talks to it over stdin / stdout.
   protocol is unchanged: such an answer gets the refusal any wrong answer gets. Also a tidy of the combat and statics
   code that changes no decision, action number, word or checksum. Seeds, checksums and replays are unchanged: no saved
   game in VisionSort's replay corpus plays such an action, and its 43 files replay as on 0.16.0.
+- 0.17.0: day and night, for VisionSort's play table (its report #15: daybound werewolves did transform, but nothing
+  said so). A game against you says in its state whether it's day or night (`"day"`: `"day"` or `"night"` once the
+  game has day and night, null before - read with Forge's `isDay()` / `isNight()`). And Forge's own game log now says
+  what it didn't (`DayNightLog`): "It becomes night." / "It becomes day." when it changes (once: Forge fires its event
+  on every change asked, day to day too), "Hound Tamer transforms into Untamed Pup." when a permanent transforms,
+  "Wolfkin Outcast enters transformed as Wedding Crasher." for one that enters on its back face, and "Bruna, the
+  Fading Light and Gisela, the Broken Blade meld into Brisela, Voice of Nightmares." (the two in alphabetical order).
+  A morph turned face up, a copy and a meld card are not transforms. The lines are part of the game's log, so a
+  resumed, walked-back, watched or replayed game, and a Test game's log, have them too. Seeds, checksums and replays
+  are unchanged: writing to the log fires no game event and the checksums never read it (the checksum's own label for
+  day / night is the other way round - "day" at night - and stays so, for saved games' checksums).
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:

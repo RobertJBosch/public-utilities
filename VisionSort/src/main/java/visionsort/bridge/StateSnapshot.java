@@ -72,6 +72,10 @@ final class StateSnapshot {
         s.addProperty("timestamp", game.getTimestamp());
         s.addProperty("monarch", game.getMonarch() == null ? null : game.getMonarch().getName());
         s.addProperty("initiative", game.getHasInitiative() == null ? null : game.getHasInitiative().getName());
+        // This label is swapped: Forge's getDayTime() is true at NIGHT (Game.isNight()), so it says "day" at night.
+        // It must stay as it is: it's only a label inside the checksum, and correcting it would change the checksum
+        // of every saved game that has day / night, which would then stop replaying exactly. Don't copy it -
+        // ViewState's "day" reads isDay() / isNight().
         final Boolean day = game.getDayTime();
         s.addProperty("day", day == null ? null : day ? "day" : "night");
         s.add("combat", game.getCombat() == null ? com.google.gson.JsonNull.INSTANCE : Describe.of(game.getCombat()));

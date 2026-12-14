@@ -52,6 +52,9 @@ import forge.item.IPaperCard;
  * text and the printed values it differs by (asItIsNow) - and the keywords say more (SHOWN_KEYWORDS, SHOWN_HIDDEN).
  * An unchanged card's object is as before but for its keywords' wording.
  *
+ * 0.17.0: "day" - "day" / "night" once the game has day and night, null before (DayNightLog writes the log's
+ * lines for its changes).
+ *
  * Everything here only reads the game (0.14.0's available mana included: Forge's AI asks the same of
  * every player as it plays; canMake sets each mana ability's activating player, as that estimate itself does), so
  * what a seat is shown never changes the game, its checksums or its replays.
@@ -97,6 +100,9 @@ final class ViewState {
         s.add("active", seat(seats, game.getPhaseHandler().getPlayerTurn()));
         s.add("priority", seat(seats, game.getPhaseHandler().getPriorityPlayer()));
         s.add("monarch", seat(seats, game.getMonarch()));
+        // 0.17.0: day / night, null until the game has it. Through isDay() / isNight(): Forge's own Boolean is true
+        // at night, and StateSnapshot's label for it is the other way round (kept for its checksums)
+        s.addProperty("day", game.isDay() ? "day" : game.isNight() ? "night" : null);
 
         final JsonArray players = new JsonArray();
         final JsonArray cards = new JsonArray();
