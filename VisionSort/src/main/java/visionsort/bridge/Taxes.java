@@ -54,6 +54,7 @@ import java.util.regex.Pattern;
  * person is "you" in them, an AI its name.
  */
 final class Taxes {
+    private static final Pattern FILTER = Pattern.compile("\\b([A-Z][a-z]+)\\.[A-Z][\\w+.]*\\w");
     /** "If the player doesn't, you create a Treasure token" (Smothering Tithe: its token effect has no stack text). */
     private static final Pattern IF_NOT = Pattern.compile(
             "(?i)\\bif (?:the|that) player (?:doesn't|does not|didn't)(?: pay)?,\\s*([^.(]+)");
@@ -234,9 +235,12 @@ final class Taxes {
         }
     }
 
-    /** Forge's stack text, tidied: " Taxes draws a card." -> "Taxes draws a card" (and Riot's "Goblin  gains haste"). */
+    /** Forge's stack text, tidied: " Taxes draws a card." -> "Taxes draws a card" (and Riot's "Goblin  gains haste").
+     *  A filter from the card's script that Forge leaves in is its plain word: Sylvan Library's "puts a Card.ChosenCard
+     *  from their hand on top of their library" is "a card" - which one stays hidden. */
     private static String tidy(final String s) {
         String out = HumanSeat.withoutIds(HumanSeat.clean(s)).replaceAll(" {2,}", " ").trim();
+        out = FILTER.matcher(out).replaceAll(m -> m.group(1).toLowerCase(Locale.ROOT));
         while (out.endsWith(".")) {
             out = out.substring(0, out.length() - 1).trim();
         }
