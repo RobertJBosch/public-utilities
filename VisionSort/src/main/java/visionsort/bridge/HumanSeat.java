@@ -1245,7 +1245,7 @@ final class HumanSeat {
                     if (!mayPlay && !seen) {
                         continue;
                     }
-                    final String name = seen ? c.getName() : "a face-down card";
+                    final String name = seen ? ViewState.nameOf(c, me) : ViewState.FACE_DOWN;
                     final String place = (p == me ? "your " : p.getName() + "'s ") + zoneWord(z);
                     final Map<SpellAbility, Player> activators = activators(c);
                     try {
@@ -1844,13 +1844,14 @@ final class HumanSeat {
             };
             final String whose = c.getController() != null && c.getController().getId() != me.getId()
                     ? " (" + c.getController().getName() + zone + ")" : zone.isEmpty() ? "" : " (" + zone.substring(2) + ")";
-            return c.getName() + whose;
+            return ViewState.nameOf(c, me) + whose;
         }
         if (o instanceof SpellAbilityStackInstance si) {
             return clean(si.getStackDescription());
         }
         if (o instanceof CardView cv) {
-            return cv.getName();
+            final Card c = cv.isFaceDown() ? game.findById(cv.getId()) : null;      // (a face-down view's name is blank)
+            return c == null ? cv.getName() : ViewState.nameOf(c, me);
         }
         if (o instanceof PlayerView pv) {
             return pv.getName();
@@ -2133,8 +2134,7 @@ final class HumanSeat {
     /** A card's name as the state names it (ViewState): the view's can be blank (seen: "Divide 's 2 damage"). */
     private String nameOf(final CardView v) {
         final Card c = game.findById(v.getId());
-        final String n = c == null ? v.getName()
-                : c.isFaceDown() ? c.getState(CardStateName.Original).getName() : c.getName();
+        final String n = c == null ? v.getName() : ViewState.nameOf(c, me);
         return n == null || n.isBlank() ? "the attacker" : n;
     }
 

@@ -219,6 +219,16 @@ and talks to it over stdin / stdout.
   who has the initiative (`"initiative"`: a seat or null, as `"monarch"`), and each player's city's blessing
   (`"blessing"`: true / false) and speed (`"speed"`: 0 for none yet, then 1-4), read as the checksums read them, for
   VisionSort's seat panels.
+- next: what cards keep, for VisionSort's play table (its report #19).
+  - Who may see a face-down card is Forge's own rule now (`CardView.canFaceDownBeShownTo`), whoever owns the card: a
+    player something lets look at it, or its controller on the battlefield and the stack. Your own card under
+    Necropotence, or under an opponent's Gonti, is `"hidden"`; an opponent's card you exiled with Gonti is named, and its
+    play reads "Cast Grizzly Bears from Bears's exile" (the name was blank). One you may look at in exile is sent as the
+    card it is (its own cost, types and text, not a face-down 2/2's). Choices, and the messages about dividing combat
+    damage, call any other "a face-down card" (they had no name, or - a refused division of damage among blockers - the
+    opponent's morph's real one). One function decides it all, `ViewState.sees` / `nameOf`.
+  - Seeds, checksums and replays are unchanged: nothing here is read by the checksums, and a saved answer names an
+    action by its number, not its label.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:

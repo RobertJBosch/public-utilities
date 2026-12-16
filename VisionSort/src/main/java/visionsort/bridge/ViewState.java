@@ -34,6 +34,7 @@ import forge.game.player.Player;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.spellability.TargetChoices;
+import forge.game.zone.Zone;
 import forge.game.zone.ZoneType;
 import forge.item.IPaperCard;
 
@@ -44,9 +45,10 @@ import forge.item.IPaperCard;
  * Unlike StateSnapshot (the checksum model, which sees everything), this hides what the viewer
  * may not see: the other players' hands (unless the practice option shows them), libraries (counts,
  * plus - 0.14.0 - the cards the viewer may see or play there: Courser of Kruphix's revealed top card,
- * Future Sight's) and face-down cards the viewer doesn't control. Cards are identified by Forge's
- * card id, which stays with a card as it moves between zones; seats are positions in the game's
- * registered players.
+ * Future Sight's) and face-down cards the rules don't let the viewer look at. Who may see which card a card is
+ * is decided in one place, sees (and nameOf, its name for that viewer): anything else that names a card to a player
+ * asks them, so a name can't be in one message and hidden in another. Cards are identified by Forge's card id,
+ * which stays with a card as it moves between zones; seats are positions in the game's registered players.
  *
  * 0.16.0: a card on the battlefield or the stack that differs from its printed card says how - its current rules
  * text and the printed values it differs by (asItIsNow) - and the keywords say more (SHOWN_KEYWORDS, SHOWN_HIDDEN).
@@ -90,7 +92,48 @@ final class ViewState {
     /** The cards whose current text couldn't be read, by game: each is logged once, not on every state. */
     private static final java.util.Set<String> UNREADABLE = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    /** What a card is called to a player who may not see which card it is. */
+    static final String FACE_DOWN = "a face-down card";
+
     private ViewState() {}
+
+    /**
+     * Whether the viewer may see which card this is: the one test behind the state's "hidden". showHands is the
+     * practice option that shows the other players' hands (VisionSort's own flag, not a permission of Forge's).
+     */
+    static boolean sees(final Card c, final Player viewer, final boolean showHands) {
+        final Zone in = c.getZone();              // (not isInZone: that's where it was last known to be)
+        if (in != null && in.is(ZoneType.Hand) && c.getOwner().getId() != viewer.getId() && !showHands) {
+            return false;
+        }
+        if (in != null && in.is(ZoneType.Library) && !c.getView().canBeShownTo(viewer.getView()) && c.mayPlay(viewer).isEmpty()) {
+            return false;
+        }
+        return seesFace(c, viewer);
+    }
+
+    /**
+     * Forge's own rule for a face-down card, whoever owns it: a player something lets look at it (Gonti's caster,
+     * Bane Alley Broker's controller, whoever foretold it), or its controller on the battlefield and the stack (a
+     * morph). Not its owner in exile: Necropotence's card is one you may not look at (CR 406.3), and up to 0.17.0 the
+     * state named it, and hid the opponent's card you exiled with Gonti.
+     *
+     * Forge's view can lag the card while state-based actions are checked (its tracker holds changes back); while the
+     * two disagree the card is hidden - never a name too many.
+     */
+    static boolean seesFace(final Card c, final Player viewer) {
+        return !c.isFaceDown() || c.getView().isFaceDown() && c.getView().canFaceDownBeShownTo(viewer.getView());
+    }
+
+    /**
+     * A card's name for the viewer, when only its being face down could hide it (the caller knows it's in no hidden
+     * zone, or that Forge shows it): a face-down card's own name if they may look at it, else FACE_DOWN. Card.getName
+     * is blank for a face-down card.
+     */
+    static String nameOf(final Card c, final Player viewer) {
+        return !c.isFaceDown() ? c.getName()
+                : seesFace(c, viewer) ? c.getState(CardStateName.Original).getName() : FACE_DOWN;
+    }
 
     static JsonObject of(final Game game, final Player viewer, final boolean showHands, final int step) {
         final List<Player> seats = game.getRegisteredPlayers();
@@ -221,7 +264,7 @@ final class ViewState {
         final JsonArray ids = new JsonArray();
         int fromTop = 0;
         for (final Card c : p.getCardsIn(ZoneType.Library)) {             // the top is first, as Forge draws
-            if (c.getView().canBeShownTo(viewer.getView()) || !c.mayPlay(viewer).isEmpty()) {
+            if (sees(c, viewer, showHands)) {
                 ids.add(c.getId());
                 final JsonObject o = card(seats, c, "library", viewer, showHands);
                 o.addProperty("from_top", fromTop);
@@ -273,9 +316,7 @@ final class ViewState {
         o.addProperty("id", c.getId());
         o.addProperty("owner", seatOf(seats, c.getOwner()));
         o.addProperty("zone", zone);
-        final boolean yours = c.getController() != null && c.getController().getId() == viewer.getId();
-        final boolean hiddenHand = zone.equals("hand") && c.getOwner().getId() != viewer.getId() && !showHands;
-        if (hiddenHand || (c.isFaceDown() && !yours)) {
+        if (!sees(c, viewer, showHands)) {
             o.addProperty("hidden", true);
             if (c.isFaceDown()) {
                 o.addProperty("face_down", true);
@@ -284,18 +325,25 @@ final class ViewState {
             }
             return o;
         }
-        o.addProperty("name", c.isFaceDown() ? c.getState(CardStateName.Original).getName() : c.getName());
+        o.addProperty("name", nameOf(c, viewer));
         final IPaperCard paper = c.getPaperCard();
         o.addProperty("set", paper == null || paper.getEdition() == null ? "" : paper.getEdition());
         o.addProperty("number", paper == null || paper.getCollectorNumber() == null ? "" : paper.getCollectorNumber());
         o.add("controller", seat(seats, c.getController()));
         o.addProperty("tapped", c.isTapped());
-        o.add("types", types(c.getType()));
-        o.addProperty("cost", c.getManaCost() == null || c.getManaCost().isNoCost() ? "" : c.getManaCost().toString());
-        o.addProperty("text", c.getOracleText() == null ? "" : c.getOracleText());
-        if (c.isCreature()) {
-            o.addProperty("power", c.getNetPower());
-            o.addProperty("toughness", c.getNetToughness());
+        // a face-down card you may look at in exile is shown as the card it is: Forge's face-down state is the 2/2
+        // creature it would be on the battlefield (a Swamp under your Mosswort Bridge would read "Creature")
+        final forge.game.card.CardState face = c.isFaceDown() && !zone.equals("battlefield") && !zone.equals("stack")
+                ? c.getState(CardStateName.Original) : c.getCurrentState();
+        final boolean itself = face == c.getCurrentState();
+        final forge.card.mana.ManaCost cost = itself ? c.getManaCost() : face.getManaCost();
+        final String text = itself ? c.getOracleText() : face.getOracleText();
+        o.add("types", types(itself ? c.getType() : face.getType()));
+        o.addProperty("cost", cost == null || cost.isNoCost() ? "" : cost.toString());
+        o.addProperty("text", text == null ? "" : text);
+        if (itself ? c.isCreature() : face.getType().isCreature()) {
+            o.addProperty("power", itself ? c.getNetPower() : face.getBasePower());
+            o.addProperty("toughness", itself ? c.getNetToughness() : face.getBaseToughness());
             o.addProperty("sick", c.isSick());
         }
         o.addProperty("damage", c.getDamage());
