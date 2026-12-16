@@ -24,6 +24,7 @@ import forge.card.MagicColor;
 import forge.game.Game;
 import forge.game.GameEntity;
 import forge.game.card.Card;
+import forge.game.card.CardView;
 import forge.game.card.CounterEnumType;
 import forge.game.card.CounterType;
 import forge.game.combat.Combat;
@@ -57,6 +58,10 @@ import forge.item.IPaperCard;
  * 0.17.0: "day" - "day" / "night" once the game has day and night, null before (DayNightLog writes the log's
  * lines for its changes); "initiative" - the seat that has it, as "monarch"; each player's "blessing" (the city's
  * blessing) and "speed" (0-4).
+ *
+ * next (show-what-cards-keep): what a permanent keeps (keeps) - "exiled_cards", "encoded", "haunted_by", "paired_with",
+ * "merged_with", "chosen" - and why a card is in exile ("exile_status"). Facts only: whether a permanent's text refers
+ * back to them, and so whether the table shows them, is VisionSort's to say.
  *
  * Everything here only reads the game (0.14.0's available mana included: Forge's AI asks the same of
  * every player as it plays; canMake sets each mana ability's activating player, as that estimate itself does), so
@@ -323,6 +328,10 @@ final class ViewState {
                 o.addProperty("tapped", c.isTapped());
                 o.add("controller", seat(seats, c.getController()));
             }
+            keeps(seats, c, zone, viewer, o);
+            if (zone.equals("exile") && !c.getCounters().isEmpty()) {
+                o.add("counters", counters(c));             // anyone may count them, whatever the card is
+            }
             return o;
         }
         o.addProperty("name", nameOf(c, viewer));
@@ -350,11 +359,7 @@ final class ViewState {
         o.addProperty("token", c.isToken());
         o.addProperty("face_down", c.isFaceDown());
         o.addProperty("commander", c.isCommander());
-        final JsonObject counters = new JsonObject();
-        final Multiset<CounterType> all = c.getCounters();
-        all.entrySet().stream().sorted(java.util.Comparator.comparing(x -> x.getElement().getName()))
-                .forEach(x -> counters.addProperty(x.getElement().getName(), x.getCount()));
-        o.add("counters", counters);
+        o.add("counters", counters(c));
         final GameEntity attached = c.getEntityAttachedTo();
         if (attached instanceof Card a) {
             o.addProperty("attached_to", a.getId());
@@ -377,7 +382,136 @@ final class ViewState {
         if (!c.isFaceDown() && (zone.equals("battlefield") || zone.equals("stack"))) {
             asItIsNow(c, o, keywords);
         }
+        keeps(seats, c, zone, viewer, o);
         return o;
+    }
+
+    private static JsonObject counters(final Card c) {
+        final JsonObject counters = new JsonObject();
+        final Multiset<CounterType> all = c.getCounters();
+        all.entrySet().stream().sorted(java.util.Comparator.comparing(x -> x.getElement().getName()))
+                .forEach(x -> counters.addProperty(x.getElement().getName(), x.getCount()));
+        return counters;
+    }
+
+    /**
+     * What a permanent keeps, each field only when there's something in it:
+     *
+     *   exiled_cards  ids of the cards it exiled that are still in exile (face-up permanents). From Forge's
+     *                 getExiledCards, which nearly every effect and cost that exiles a card fills - Bojuka Bog's
+     *                 too. Not getImprintedCards: scripts use that as scratch space (Eureka, Warp World), and five
+     *                 Imprint cards never fill it (Summoner's Egg).
+     *   encoded, haunted_by   ids, in exile; paired_with   one id
+     *   merged_with   the names of the other cards it's mutated with, top first: they're in no zone the state has
+     *   chosen        {"type": [..], "colors": [..], "name": [..], "player": seat, "number": "3", "cards": [ids],
+     *                 "even_odd": "odd", "mode": "Khans"} (face-up permanents)
+     *
+     * and "exile_status" on a card in exile: "foretold", "plotted" or "adventure". Only ids of other cards are sent, so
+     * a card the viewer may not see is still only an id, whose own object says "hidden".
+     *
+     * Choices come from the card's view, never the card: Forge leaves a secret one (Emissary of Grudges) out of the
+     * view until it's revealed. It doesn't for chosen cards, so those of a card that chooses in secret (Speedbrood
+     * Stalker, while its opponent picks what to sacrifice) aren't sent at all.
+     */
+    private static void keeps(final List<Player> seats, final Card c, final String zone, final Player viewer,
+            final JsonObject o) {
+        if (zone.equals("exile")) {
+            final String status = c.isForetold() ? "foretold" : c.isPlotted() ? "plotted" : c.isOnAdventure() ? "adventure" : null;
+            if (status != null) {
+                o.addProperty("exile_status", status);
+            }
+            return;
+        }
+        if (!zone.equals("battlefield")) {
+            return;
+        }
+        addIds(o, "encoded", inExile(c.getEncodedCards()));
+        addIds(o, "haunted_by", inExile(c.getHauntedBy()));
+        if (c.getPairedWith() != null) {
+            o.addProperty("paired_with", c.getPairedWith().getId());
+        }
+        if (c.hasMergedCard()) {
+            final JsonArray names = new JsonArray();
+            for (final Card m : c.getMergedCards().subList(1, c.getMergedCards().size())) {     // the first is the top one
+                final forge.game.card.CardState own = m.getOriginalState(m.getCurrentStateName());
+                names.add(own == null || own.getName() == null || own.getName().isBlank() ? FACE_DOWN : own.getName());
+            }
+            if (!names.isEmpty()) {
+                o.add("merged_with", names);
+            }
+        }
+        if (c.isFaceDown()) {
+            return;
+        }
+        addIds(o, "exiled_cards", inExile(c.getExiledCards()));
+        final JsonObject chosen = chosen(seats, c);
+        if (chosen.size() > 0) {
+            o.add("chosen", chosen);
+        }
+    }
+
+    private static JsonObject chosen(final List<Player> seats, final Card c) {
+        final CardView v = c.getView();
+        final JsonObject o = new JsonObject();
+        addWords(o, "type", java.util.Arrays.asList(v.getChosenType(), v.getChosenType2()));    // (2: Illusionary Terrain)
+        addWords(o, "colors", v.getChosenColors());
+        addWords(o, "name", v.getNamedCard());
+        if (v.getChosenPlayer() != null) {
+            for (final Player p : seats) {
+                if (p.getId() == v.getChosenPlayer().getId()) {
+                    o.addProperty("player", seatOf(seats, p));
+                }
+            }
+        }
+        if (v.getChosenNumber() != null && !v.getChosenNumber().isBlank()) {
+            o.addProperty("number", v.getChosenNumber());
+        }
+        if (c.getOracleText() == null || !c.getOracleText().toLowerCase(Locale.ROOT).contains("secretly choose")) {
+            addIds(o, "cards", asTheyWere(c.getChosenCards()));
+        }
+        if (v.getChosenEvenOdd() != null) {
+            o.addProperty("even_odd", v.getChosenEvenOdd().name().toLowerCase(Locale.ROOT));
+        }
+        if (v.getChosenMode() != null && !v.getChosenMode().isBlank()) {
+            o.addProperty("mode", v.getChosenMode());
+        }
+        return o;
+    }
+
+    /** The cards that haven't changed zones since they were noted: one that left and came back is a new object. */
+    private static List<Card> asTheyWere(final Iterable<Card> cards) {
+        final List<Card> out = new java.util.ArrayList<>();
+        for (final Card c : cards) {
+            final Card now = c.getGame().getCardState(c, null);
+            if (now != null && now.equalsWithGameTimestamp(c)) {
+                out.add(now);
+            }
+        }
+        return out;
+    }
+
+    private static List<Card> inExile(final Iterable<Card> cards) {
+        final List<Card> out = asTheyWere(cards);
+        out.removeIf(c -> c.getZone() == null || !c.getZone().is(ZoneType.Exile));
+        return out;
+    }
+
+    private static void addIds(final JsonObject o, final String field, final List<Card> cards) {
+        if (!cards.isEmpty()) {
+            final JsonArray ids = new JsonArray();
+            cards.forEach(c -> ids.add(c.getId()));
+            o.add(field, ids);
+        }
+    }
+
+    private static void addWords(final JsonObject o, final String field, final List<String> words) {
+        final JsonArray a = new JsonArray();
+        if (words != null) {
+            words.stream().filter(w -> w != null && !w.isBlank()).forEach(a::add);
+        }
+        if (!a.isEmpty()) {
+            o.add(field, a);
+        }
     }
 
     /**

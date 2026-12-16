@@ -1093,7 +1093,7 @@ final class HumanSeat {
             for (final forge.game.cost.CostPart part : cost.getCostParts()) {
                 try {
                     if (!(part instanceof forge.game.cost.CostPartMana) && !part.canPay(sa, me, false)) {
-                        return "you can't pay its cost: " + clean(part.toString().replace("CARDNAME", c.getName()));
+                        return "you can't pay its cost: " + clean(part.toString().replace("CARDNAME", ViewState.nameOf(c, me)));
                     }
                 } catch (RuntimeException e) {
                     // a cost part that can't be asked outside paying: say nothing about it
@@ -1105,7 +1105,8 @@ final class HumanSeat {
 
     private void addAction(final Card c, final ZoneType z, final SpellAbility sa, final long spells, final String whyNot,
             final List<Object> sas, final JsonArray actions) {
-        addAction(c, z, me, c.getName(), sa, spells, whyNot, sa, sas, actions);
+        // (its own name is blank while it's face down: a foretold card was offered as "Cast  from exile" up to 0.17.0)
+        addAction(c, z, me, ViewState.nameOf(c, me), sa, spells, whyNot, sa, sas, actions);
     }
 
     /**
@@ -1406,7 +1407,7 @@ final class HumanSeat {
         // Forge adds up the life to pay (phyLifeToLose) and takes another 2 only if you can pay the total
         f.addProperty("can_pay_life", lifeForMana && in != noMoreLife
                 && me.canPayLife(lifeToLose(in) + 2, false, paidFor));
-        send("pay_mana", "Pay " + costText + (host == null ? "" : " for " + host.getName()) + attackCostFor(paidFor, host),
+        send("pay_mana", "Pay " + costText + (host == null ? "" : " for " + ViewState.nameOf(host, me)) + attackCostFor(paidFor, host),
                 f, in, List.of(), null, reuse);
     }
 

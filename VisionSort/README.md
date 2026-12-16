@@ -223,10 +223,22 @@ and talks to it over stdin / stdout.
   - Who may see a face-down card is Forge's own rule now (`CardView.canFaceDownBeShownTo`), whoever owns the card: a
     player something lets look at it, or its controller on the battlefield and the stack. Your own card under
     Necropotence, or under an opponent's Gonti, is `"hidden"`; an opponent's card you exiled with Gonti is named, and its
-    play reads "Cast Grizzly Bears from Bears's exile" (the name was blank). One you may look at in exile is sent as the
+    play reads "Cast Grizzly Bears from Bears's exile" (the name was blank, as it was for your own foretold card:
+    "Cast  from exile"). One you may look at in exile is sent as the
     card it is (its own cost, types and text, not a face-down 2/2's). Choices, and the messages about dividing combat
     damage, call any other "a face-down card" (they had no name, or - a refused division of damage among blockers - the
     opponent's morph's real one). One function decides it all, `ViewState.sees` / `nameOf`.
+  - A permanent in the state of a game against you says what it keeps, each field only when there's something:
+    `"exiled_cards"`, the ids of the cards it exiled that are still in exile (Forge's `getExiledCards`, so Bojuka Bog's
+    too: whether its text uses them again is the reader's to judge); `"encoded"` (cipher) and `"haunted_by"`, ids;
+    `"paired_with"`, an id (soulbond); `"merged_with"`, the names of the other cards it's mutated with; and `"chosen"`,
+    what was chosen for it: `"type"`, `"colors"` and `"name"` (lists), `"player"` (a seat), `"number"` (text), `"cards"`
+    (ids), `"even_odd"` (`"odd"` / `"even"`) and `"mode"` ("Khans"). A card in exile says why it's there in
+    `"exile_status"`: `"foretold"`, `"plotted"` or `"adventure"`.
+  - None of it names a hidden card: it's sent as an id, and the card's own object says `"hidden"`. A hidden card in exile
+    also sends its `"exile_status"` and `"counters"`, which everyone can see. Choices are read from the card's view,
+    where Forge leaves out a secret one (Emissary of Grudges, Stalking Leonin) until it's revealed; it doesn't for
+    secretly chosen cards (Speedbrood Stalker), so a card that chooses in secret sends no `"cards"`.
   - Seeds, checksums and replays are unchanged: nothing here is read by the checksums, and a saved answer names an
     action by its number, not its label.
 
