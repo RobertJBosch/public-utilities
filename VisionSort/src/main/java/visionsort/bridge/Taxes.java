@@ -73,15 +73,16 @@ final class Taxes {
         u.addProperty("ask", ask);
         u.addProperty("card", host.getId());
         u.addProperty("name", host.getName());
-        u.addProperty("cost", costText(cost, mana));
+        u.addProperty("cost", costText(cost, mana, host));
         u.addProperty("otherwise", otherwise(sa, payer));
         u.addProperty("repeats", repeats(sa));
         u.addProperty("can_pay", canPay(cost, sa, payer, mana));
         return u;
     }
 
-    /** "{1}", "2 life", "{2} and 2 life": what the person would pay, as the table says it after "pay". */
-    static String costText(final Cost cost, final ManaCostBeingPaid mana) {
+    /** "{1}", "2 life", "{2} and 2 life": what the person would pay, as the table says it after "pay". Forge leaves its
+     *  CARDNAME in a cost about the card itself (Riot: "put a +1/+1 counter on CARDNAME"): its name goes there. */
+    static String costText(final Cost cost, final ManaCostBeingPaid mana, final Card host) {
         final List<String> parts = new ArrayList<>();
         for (final CostPart p : cost.getCostParts()) {
             if (p instanceof CostPartMana m) {
@@ -91,7 +92,8 @@ final class Taxes {
                     parts.add(HumanSeat.braces(m.getMana().toString()));
                 }
             } else {
-                String s = HumanSeat.clean(p.toString());
+                String s = HumanSeat.clean(p.toString()).replaceAll("CARDNAME|NICKNAME",
+                        Matcher.quoteReplacement(ChoiceLog.named(host)));
                 s = s.replaceFirst("^(?i)pay\\s+", "");
                 parts.add(s.isEmpty() ? s : Character.toLowerCase(s.charAt(0)) + s.substring(1));
             }
@@ -112,7 +114,7 @@ final class Taxes {
                 sa.setXManaCostPaid(x);
             }
         }
-        final String said = costText(cost, mana);
+        final String said = costText(cost, mana, sa.getHostCard());
         if (cost.getCostParts().stream().allMatch(p -> p instanceof CostPartMana
                 || p.toString().toLowerCase(Locale.ROOT).startsWith("pay "))) {
             return said;
@@ -232,9 +234,9 @@ final class Taxes {
         }
     }
 
-    /** Forge's stack text, tidied: " Taxes draws a card." -> "Taxes draws a card". */
+    /** Forge's stack text, tidied: " Taxes draws a card." -> "Taxes draws a card" (and Riot's "Goblin  gains haste"). */
     private static String tidy(final String s) {
-        String out = HumanSeat.withoutIds(HumanSeat.clean(s)).trim();
+        String out = HumanSeat.withoutIds(HumanSeat.clean(s)).replaceAll(" {2,}", " ").trim();
         while (out.endsWith(".")) {
             out = out.substring(0, out.length() - 1).trim();
         }
