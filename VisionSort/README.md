@@ -219,6 +219,23 @@ and talks to it over stdin / stdout.
   who has the initiative (`"initiative"`: a seat or null, as `"monarch"`), and each player's city's blessing
   (`"blessing"`: true / false) and speed (`"speed"`: 0 for none yet, then 1-4), read as the checksums read them, for
   VisionSort's seat panels.
+- next: what players chose and paid, in Forge's own game log (VisionSort's report #17: an AI chose for Dr. Eggman six
+  times and nothing said so). Three kinds of line Forge has no event for:
+  - a villainous choice (`ChoiceLog`): `Konstari chose for your Dr. Eggman: "Opponent discards a card."`, with
+    "(no cards in hand)" or "(nothing to sacrifice)" when the option can do nothing;
+  - an "unless" cost, once for each player asked: "Athreos, God of Passage: Konstari paid 3 life", "Rhystic Study:
+    Konstari didn't pay {1} - you draw a card", "You can't pay 3 life for ..." when Forge doesn't ask. None for a
+    player asked after another one paid, nor for "you may pay. If you do, ..." (`UnlessSwitched`). What happens is
+    worded for whoever pays, so it's right for an AI too, and for cards whose script Forge words badly (Athreos). The
+    note the bridge sent the player for a cost they can't pay is this line now;
+  - a card an effect puts onto the battlefield from a hand (`ExtraLog`, which was `DayNightLog`): "Cityscape Leveler
+    was put onto the battlefield from Konstari's hand." A card that enters face down isn't named; a spell that
+    resolves and a land that's played have no such line.
+  An AI that looks ahead plays choices in a copy of the game, and those aren't said. A villainous choice you're asked
+  carries `"card"`, `"card_name"` and `"villainous": {"by": seat}`, who gives it (a `choose` with no card before).
+  The lines are part of the game's log, so a resumed, walked-back, watched or replayed game has them, one played on an
+  older bridge too. Seeds, checksums and replays are unchanged: writing to the log fires no game event and the
+  checksums never read it.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:

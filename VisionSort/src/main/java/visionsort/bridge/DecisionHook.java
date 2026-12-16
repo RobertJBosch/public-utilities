@@ -16,8 +16,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import forge.game.Game;
 import forge.game.card.Card;
+import forge.game.cost.Cost;
 import forge.game.phase.PhaseHandler;
 import forge.game.player.Player;
+import forge.game.spellability.SpellAbility;
 
 /**
  * Every decision of one AI seat passes through here (see the generated HookedControllerAi):
@@ -41,7 +43,9 @@ import forge.game.player.Player;
  *  - forces who plays first, if asked: Forge flips for it, then asks the winner's
  *    chooseStartingPlayer; the hook lets the AI answer (so the game's random numbers stay the
  *    same) and then names the requested seat;
- *  - ends a play game that was asked to stop, at the decision where it should end (StopRequest).
+ *  - ends a play game that was asked to stop, at the decision where it should end (StopRequest);
+ *  - writes what it chose in a villainous choice, and whether it paid an "unless", into the game's log (ChoiceLog):
+ *    the answer as the policy leaves it, and only real ones (a look-ahead copy never gets that far).
  */
 public final class DecisionHook {
     private final String seat;
@@ -152,6 +156,9 @@ public final class DecisionHook {
             game.AI_FLAT_MONTE_CARLO_LITE = false;
         }
         final Player ai = controller.getPlayer();
+        final boolean real = top || !topDecision.equals("chooseSpellAbilityToPlay");   // not the AI only planning
+        final ChoiceLog.Payment payment = real && decision.equals("payCostToPreventEffect")
+                ? ChoiceLog.payment(ai, (Cost) args[0], (SpellAbility) args[1], (Boolean) args[2]) : null;
         final List<Card> shown = top && peek.any() ? peek.show(game, ai) : List.of();
         depth++;
         final Object aiChoice;
@@ -176,7 +183,7 @@ public final class DecisionHook {
         final JsonElement wanted = keepLog ? describeChoice(decision, args, aiChoice) : null;
         Object chosen = aiChoice;
         String changedBy = null;
-        if (top || !topDecision.equals("chooseSpellAbilityToPlay")) {
+        if (real) {
             final Object adjusted = policy.adjust(decision, args, aiChoice, !top);
             if (adjusted != aiChoice) {
                 changedBy = policy.name();
@@ -190,6 +197,11 @@ public final class DecisionHook {
                     changedBy = "first_seat";
                 }
             }
+        }
+        if (payment != null) {
+            payment.done((Boolean) chosen);
+        } else if (real && decision.equals("chooseSpellAbilitiesForEffect")) {
+            ChoiceLog.chose(ai, (SpellAbility) args[1], (List<?>) chosen);
         }
         // "changed" counts the policy's changes (Novice's mistakes); naming the first seat is setup, not a mistake
         counts.count(seat, decision, changedBy != null && !changedBy.equals("first_seat"));

@@ -227,7 +227,7 @@ final class HumanGame {
         game.AI_FLAT_MONTE_CARLO_MAX = false;
         game.AI_FLAT_MONTE_CARLO_LITE = false;
         game.subscribeToEvents(this);
-        new DayNightLog().attach(game);   // always: its lines are part of the game's log (0.17.0)
+        new ExtraLog().attach(game);   // always: its lines are part of the game's log (0.17.0)
         if (facts != null) {
             facts.attach(game);
         }

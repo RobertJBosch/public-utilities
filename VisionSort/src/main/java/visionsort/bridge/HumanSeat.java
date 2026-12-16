@@ -199,6 +199,7 @@ final class HumanSeat {
     private volatile JsonObject tax;
     private int taxAsks;
     private volatile int taxSent;
+    private volatile JsonObject villainous;     // the villainous choice being asked: its card and who gives it
 
     HumanSeat(final HumanGame owner, final Game game, final Player me, final Sink sink, final boolean showHands,
             final boolean redraws) {
@@ -369,6 +370,29 @@ final class HumanSeat {
         return taxSent;
     }
 
+    /** The decisions sent from now on ask this villainous choice (null: none): its card, as other choices send theirs,
+     *  and "villainous" {"by": seat}, who gives it - the "you" of the options' words. */
+    void markVillainous(final SpellAbility sa) {
+        if (sa == null) {
+            villainous = null;
+            return;
+        }
+        final int by = ViewState.seatOf(seats, sa.getActivatingPlayer());
+        System.err.println("villainous choice: asked for " + sa.getHostCard() + ", from seat " + by);
+        final JsonObject who = new JsonObject();
+        who.addProperty("by", by);
+        final JsonObject v = new JsonObject();
+        v.addProperty("card", sa.getHostCard().getId());
+        v.addProperty("card_name", sa.getHostCard().getName());
+        v.add("villainous", who);
+        villainous = v;
+    }
+
+    /** The game ended while something was being asked: what Forge got then isn't an answer. */
+    boolean aborted() {
+        return aborted;
+    }
+
     // --- answers in (the protocol's reader thread) -------------------------------------------------------
     void answer(final JsonObject a) {
         final Pending p = pending;
@@ -406,6 +430,10 @@ final class HumanSeat {
         if (t != null) {
             d.add("unless", t);
             taxSent++;
+        }
+        final JsonObject v = villainous;
+        if (v != null) {
+            v.entrySet().forEach(e -> d.add(e.getKey(), e.getValue()));
         }
         final String checksum = StateSnapshot.checksum(StateSnapshot.of(game));   // the whole state, libraries too
         d.addProperty("checksum", checksum);
