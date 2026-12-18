@@ -256,6 +256,12 @@ and talks to it over stdin / stdout.
     carries `"card"`, `"card_name"` and `"villainous": {"by": seat}`, who gives it (a `choose` with no card before).
     The lines are part of the game's log, so a resumed, walked-back, watched or replayed game has them, one played on an
     older bridge too.
+  - A library card is in the state only if Forge lets you look at it, or something lets you play it from there
+    (VisionSort's report #20): an option that only changes a spell's cost no longer counts. Demon of Fate's Design puts
+    its pay-life option on every enchantment you own in every zone, library included, marked as granting no zone
+    (`MayPlayDontGrantZonePermissions`); with it out, a Curses deck's ~30 library enchantments came in the state and
+    in priority's "can't do now" plays, none of them castable. Forge's own check (`SpellAbilityRestriction`) lets such
+    an option count only in your own hand; `ViewState.mayPlayThere` is the bridge's, for the state and the plays.
   - Seeds, checksums and replays are unchanged: nothing here is read by the checksums, writing to the log fires no
     game event, and a saved answer names an action by its number, not its label.
 

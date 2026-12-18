@@ -111,10 +111,22 @@ final class ViewState {
         if (in != null && in.is(ZoneType.Hand) && c.getOwner().getId() != viewer.getId() && !showHands) {
             return false;
         }
-        if (in != null && in.is(ZoneType.Library) && !c.getView().canBeShownTo(viewer.getView()) && c.mayPlay(viewer).isEmpty()) {
+        if (in != null && in.is(ZoneType.Library) && !c.getView().canBeShownTo(viewer.getView()) && !mayPlayThere(c, viewer)) {
             return false;
         }
         return seesFace(c, viewer);
+    }
+
+    /**
+     * Whether something lets the player play this card from where it is: a may-play permission that grants the zone
+     * (Bolas's Citadel's top card, Ragavan's exiled card). Not one that only changes the cost: Demon of Fate's Design
+     * puts its life-for-mana option on every enchantment you own in your hand, graveyard, exile, library and command
+     * zone, marked as granting no zone (MayPlayDontGrantZonePermissions), and Forge's own check
+     * (SpellAbilityRestriction) lets such an option count only in your own hand. Report #20 (0.17.0): with the Demon
+     * out, the state showed ~30 enchantments of an 85-card library, none of them castable.
+     */
+    static boolean mayPlayThere(final Card c, final Player p) {
+        return c.mayPlay(p).stream().anyMatch(forge.game.card.CardPlayOption::grantsZonePermissions);
     }
 
     /**

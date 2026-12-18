@@ -1266,7 +1266,7 @@ final class HumanSeat {
                     if (!asked.add(c.getId())) {
                         continue;
                     }
-                    final boolean mayPlay = !c.mayPlay(me).isEmpty();
+                    final boolean mayPlay = ViewState.mayPlayThere(c, me);   // (a cost change alone isn't one)
                     if (!mayPlay && !othersMayActivate(c)) {
                         continue;                     // Forge's own permissions first: nothing here you could play
                     }
