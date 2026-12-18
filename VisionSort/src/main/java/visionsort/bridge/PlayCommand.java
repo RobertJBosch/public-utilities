@@ -224,7 +224,7 @@ final class PlayCommand {
         game.AI_FLAT_MONTE_CARLO_MAX = false;
         game.AI_FLAT_MONTE_CARLO_LITE = false;
         game.subscribeToEvents(recorder);   // before the game starts: shuffles and mulligans are events too
-        new DayNightLog().attach(game);     // always: its lines are part of the game's log (0.17.0)
+        new ExtraLog().attach(game);     // always: its lines are part of the game's log (0.17.0)
         if (facts != null) {
             facts.attach(game);
         }

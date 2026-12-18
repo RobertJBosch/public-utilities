@@ -55,11 +55,11 @@ import forge.item.IPaperCard;
  * text and the printed values it differs by (asItIsNow) - and the keywords say more (SHOWN_KEYWORDS, SHOWN_HIDDEN).
  * An unchanged card's object is as before but for its keywords' wording.
  *
- * 0.17.0: "day" - "day" / "night" once the game has day and night, null before (DayNightLog writes the log's
- * lines for its changes); "initiative" - the seat that has it, as "monarch"; each player's "blessing" (the city's
- * blessing) and "speed" (0-4).
+ * 0.17.0: "day" - "day" / "night" once the game has day and night, null before (ExtraLog - DayNightLog in 0.17.0 -
+ * writes the log's lines for its changes); "initiative" - the seat that has it, as "monarch"; each player's "blessing"
+ * (the city's blessing) and "speed" (0-4).
  *
- * next (show-what-cards-keep): what a permanent keeps (keeps) - "exiled_cards", "encoded", "haunted_by", "paired_with",
+ * 0.18.0: what a permanent keeps (keeps) - "exiled_cards", "encoded", "haunted_by", "paired_with",
  * "merged_with", "chosen" - and why a card is in exile ("exile_status"). Facts only: whether a permanent's text refers
  * back to them, and so whether the table shows them, is VisionSort's to say.
  *
