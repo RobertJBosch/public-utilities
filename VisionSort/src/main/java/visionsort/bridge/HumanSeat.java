@@ -181,6 +181,8 @@ final class HumanSeat {
     private boolean applying;             // an answer is being applied: collect Forge's complaints
     private String complaint;
     private boolean awaitingAsync;        // Auto pay runs on a game thread: its result comes later
+    /** For VisionSort's test: the thread that asks is held up this long each time, as on a busy PC, while Forge's own goes on. */
+    private static final int HELD_UP_MS = Integer.getInteger("visionsort.asks.held", 0);
     private String prompt = "";
     private Input noMoreLife;             // a payment that didn't take another 2 life: don't offer it again
     private final String[] buttons = {"", ""};
@@ -573,9 +575,18 @@ final class HumanSeat {
         }
     }
 
-    private void inputChanged() {
+    /** This input has shown its prompt. If Forge is at another by now, that one is asked when it has shown its own: until
+     *  then the text and the buttons aren't its. */
+    private void inputChanged(final Input shows) {
+        if (HELD_UP_MS > 0) {
+            try {
+                Thread.sleep(HELD_UP_MS);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         final Input in = top();
-        if (in == null || in instanceof InputLockUI || finished(in) || in == shown || aborted) {
+        if (in == null || in != shows || in instanceof InputLockUI || finished(in) || in == shown || aborted) {
             return;
         }
         awaitingAsync = false;
@@ -2345,8 +2356,15 @@ final class HumanSeat {
                 final Input in = shown;
                 SwingUtilities.invokeLater(() -> deliver(in, 0));
             } else if (!applying) {
-                SwingUtilities.invokeLater(HumanSeat.this::inputChanged);   // after the input has set its buttons too
+                final Input shows = top();
+                SwingUtilities.invokeLater(() -> inputChanged(shows));      // after the input has set its buttons too
             }
+        }
+
+        /** Not Forge's "Waiting for Konstari...", with its dead buttons: the next question was sent as that (seen once in a
+         *  whole run on a busy PC, a question with nothing to pick). */
+        @Override
+        public void awaitNextInput() {
         }
 
         @Override

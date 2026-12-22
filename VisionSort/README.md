@@ -253,6 +253,9 @@ and talks to it over stdin / stdout.
     "text"?, "cause"?, "n"?}`, left out when the game doesn't say. `"n"` numbers each play, trigger and copy, on its own line
     and here. `WorkClock`'s agent has `GameAction.changeZone` tell `Moves` the cause, which its event leaves out.
   - `"kind"` `"step"` and `"mana"`: a step's name, a card tapped for mana. Nothing else is sent with them.
+  - A question is always asked with its own text and buttons. While an opponent took its time, Forge's "Waiting for
+    Konstari..." could be sent in its place on a busy PC, with nothing to pick, or a resumed game went another way.
+    `-Dvisionsort.asks.held=<ms>` holds up the thread that asks, for VisionSort's test of that.
   - Two fixes for the seat VisionSort plays. Convoke, improvise and waterbend are asked as a `"choose"` with every card that
     could help (`"min"`: 0; `TapsForCost`), and a creature of several colors asks what it pays for when that matters; before,
     it was a `"confirm"` with only OK, and a saved game that answered that goes on as it did. Auto pays for an emerge cost
