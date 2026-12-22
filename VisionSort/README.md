@@ -219,6 +219,26 @@ and talks to it over stdin / stdout.
   who has the initiative (`"initiative"`: a seat or null, as `"monarch"`), and each player's city's blessing
   (`"blessing"`: true / false) and speed (`"speed"`: 0 for none yet, then 1-4), read as the checksums read them, for
   VisionSort's seat panels.
+- 0.19.0: why each play was allowed, for the log of VisionSort's play table. `"update"` and `"resumed"` have `"why"`
+  beside `"log"`: the facts of the lines that have any, each with `"at"`, its line's place in this message's `"log"`.
+  - `"kind"`: `"cast"`, `"activate"` or `"land"` (a play), `"trigger"`, `"copy"`, or `"card"`, any other line about one
+    card. `"name"`, and for a card the viewer may see `"card"` (its id), `"set"`, `"number"` and `"token"` (true, or left
+    out). Any other card is "a face-down card", with none of these: the state's own test decides (`ViewState.sees`).
+  - A play, trigger or copy has `"seat"`; an ability or trigger its words, `"text"`.
+  - A play has `"timing"`, the first of Forge's tests that lets it be played now: `"instant"`, `"flash"`, `"flash_self"`
+    (its own text, for this cast), `"main"`, `"flash_from"`, `"effect"` (cast as something resolved), `"ability"`,
+    `"sorcery_speed"` or `"loyalty"`, or `""` when none explains it; `"timing_from"`, the card that gave it; `"zone"` and
+    `"zone_seat"`, where it was played from; `"by"` (`"command"`, `"self"`, `"permission"`, `"effect"` or a keyword's name)
+    and `"by_card"`, what allowed that. A land has `"land"`: [this turn's how-manieth, how many are allowed (0: any number)].
+  - A cast has `"cost"` as printed, `"paid"`, `"x"`, and `"cost_why"`: a list of `{"why": "tax" / "alternative" /
+    "additional" / "free", "name", "amount", "times"}`. `"unexplained": true` when those don't account for the difference,
+    as with another card's reduction, convoke or delve: nothing is guessed.
+  - The timing, the zone and what allowed it are read when the play is chosen, before anything of it happens
+    (`playChosenSpellAbility`, for people and AIs alike), and the cost once it's on the stack (`PlayReasons`). It only
+    looks: ids it uses up are given back, no random number is drawn, nothing is written to the game's log, and the
+    checksums don't read it. An error leaves the line with its card only, and one line in bridge.log for each kind of
+    play. `-Dvisionsort.why.fail=<kind>` makes the facts of a kind fail, for VisionSort's test that a game goes on
+    unchanged. A Test run doesn't gather them.
 - 0.18.0: what cards keep (VisionSort's report #19) and what players chose and paid (its report #17), for
   VisionSort's play table.
   - Who may see a face-down card is Forge's own rule now (`CardView.canFaceDownBeShownTo`), whoever owns the card: a

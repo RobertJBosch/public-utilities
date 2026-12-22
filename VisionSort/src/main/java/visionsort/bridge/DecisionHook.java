@@ -45,7 +45,8 @@ import forge.game.spellability.SpellAbility;
  *    same) and then names the requested seat;
  *  - ends a play game that was asked to stop, at the decision where it should end (StopRequest);
  *  - writes what it chose in a villainous choice, and whether it paid an "unless", into the game's log (ChoiceLog):
- *    the answer as the policy leaves it, and only real ones (a look-ahead copy never gets that far).
+ *    the answer as the policy leaves it, and only real ones (a look-ahead copy never gets that far);
+ *  - says when the seat plays what it chose, so why it was allowed can be read before it happens (PlayReasons).
  */
 public final class DecisionHook {
     private final String seat;
@@ -101,6 +102,14 @@ public final class DecisionHook {
     /** The blunder survey's facts, told when this seat passes priority (null: none kept). */
     DecisionHook facts(final Facts f) {
         this.facts = f;
+        return this;
+    }
+
+    private PlayReasons reasons;
+
+    /** Told as this seat plays what it chose, for why it was allowed (null: nobody asks, a Test run). */
+    DecisionHook reasons(final PlayReasons r) {
+        this.reasons = r;
         return this;
     }
 
@@ -160,6 +169,10 @@ public final class DecisionHook {
         final ChoiceLog.Payment payment = real && decision.equals("payCostToPreventEffect")
                 ? ChoiceLog.payment(ai, (Cost) args[0], (SpellAbility) args[1], (Boolean) args[2]) : null;
         final List<Card> shown = top && peek.any() ? peek.show(game, ai) : List.of();
+        final boolean plays = top && reasons != null && decision.equals("playChosenSpellAbility");
+        if (plays) {
+            reasons.chosen((SpellAbility) args[0]);
+        }
         depth++;
         final Object aiChoice;
         try {
@@ -171,6 +184,9 @@ public final class DecisionHook {
             throw e;
         } finally {
             depth--;
+            if (plays) {
+                reasons.done();
+            }
             Peek.hide(shown, ai);
             if (top) {
                 game.AI_FLAT_MONTE_CARLO = savedMc;

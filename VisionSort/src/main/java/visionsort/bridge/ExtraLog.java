@@ -92,7 +92,7 @@ final class ExtraLog {
         final String now = game.isDay() ? "day" : game.isNight() ? "night" : null;
         if (now != null && !now.equals(logged)) {
             logged = now;
-            log("It becomes " + now + ".");
+            log("It becomes " + now + ".", null);
         }
     }
 
@@ -116,7 +116,7 @@ final class ExtraLog {
         }
         if (z.from() != null && z.from().zoneType() == ZoneType.Hand && putIn(c)) {
             log(ChoiceLog.start(ChoiceLog.named(c)) + " was put onto the battlefield from "
-                    + ChoiceLog.whose(game.getPlayer(z.from().player())) + " hand.");
+                    + ChoiceLog.whose(game.getPlayer(z.from().player())) + " hand.", c);
         }
         final Card other = c.getMeldedWith();
         if (other != null) {
@@ -126,9 +126,9 @@ final class ExtraLog {
             final String one = c.getState(CardStateName.Original).getName();
             final String two = other.getName();
             log((one.compareTo(two) <= 0 ? one + " and " + two : two + " and " + one) + " meld into " + c.getName()
-                    + ".");
+                    + ".", c);
         } else if (c.isTransformed()) {
-            log(c.getState(CardStateName.Original).getName() + " enters transformed as " + c.getName() + ".");
+            log(c.getState(CardStateName.Original).getName() + " enters transformed as " + c.getName() + ".", c);
         }
         faces.put(c.getId(), new Face(c, c.getName(), c.isTransformed()));
     }
@@ -157,15 +157,15 @@ final class ExtraLog {
         }
         final Card c = f.card();
         if (c.isTransformed() != f.transformed()) {
-            log(f.name() + " transforms into " + c.getName() + ".");
+            log(f.name() + " transforms into " + c.getName() + ".", c);
             faces.put(c.getId(), new Face(c, c.getName(), c.isTransformed()));
         } else if (!f.name().equals(c.getName()) && !c.isFaceDown()) {
             faces.put(c.getId(), new Face(c, c.getName(), f.transformed()));   // renamed (a copy): its name now
         }
     }
 
-    private void log(final String line) {
-        ChoiceLog.log(game, line);
+    private void log(final String line, final Card about) {
+        ChoiceLog.log(game, line, about);
     }
 
     private static String cardIds(final GameEvent event) {

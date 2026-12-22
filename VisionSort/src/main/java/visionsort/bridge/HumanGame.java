@@ -84,6 +84,7 @@ import forge.util.MyRandom;
  * "update" comes before each of the AI's decisions and before each of yours, whenever something
  * happened: the state and the new lines of the game log. Just before your decision it leaves out the
  * state (the decision carries it). Forge's game events aren't sent: nothing read them.
+ * "update" and "resumed" carry "why" beside "log" (0.19.0): the facts of each line about a play or a card (PlayReasons).
  *
  * A watched game has the game time limit ("timeout_s", default 900): it ends as a draw after it.
  */
@@ -110,6 +111,7 @@ final class HumanGame {
     private boolean watching;
     private int timeoutS;
     private volatile boolean timedOut;            // a watched game ended at its time limit
+    private final PlayReasons reasons = new PlayReasons(this);   // why each play was allowed, beside the log's lines (0.19.0)
     private Facts facts;                          // "facts": true - the AI seats' facts, sent with "ended"
     private boolean showAll;                      // watching: every hand shown
     private volatile HumanSeat seat;              // null when watching
@@ -207,7 +209,7 @@ final class HumanGame {
                 final Policy policy = MistakePolicy.from(p.has("mistakes") ? p.getAsJsonObject("mistakes") : null, seed, i);
                 final DecisionHook hook = new DecisionHook(name, policy, new JsonArray(), false, counts, recorder,
                         lookahead != Skills.Lookahead.OFF, first).peek(Peek.from(p))
-                        .lucky(Lucky.Mode.from(p)).facts(facts);
+                        .lucky(Lucky.Mode.from(p)).facts(facts).reasons(reasons);
                 aiSeats.add(name);
                 hook.listen(this::aiDecides);
                 rp.setPlayer(new BridgeLobbyPlayer(name, profile, hook));
@@ -227,6 +229,7 @@ final class HumanGame {
         game.AI_FLAT_MONTE_CARLO_MAX = false;
         game.AI_FLAT_MONTE_CARLO_LITE = false;
         game.subscribeToEvents(this);
+        reasons.attach(game);          // before ExtraLog: an event's own line is then still the newest
         new ExtraLog().attach(game);   // always: its lines are part of the game's log (0.17.0)
         if (facts != null) {
             facts.attach(game);
@@ -285,7 +288,7 @@ final class HumanGame {
         reply.addProperty("seed", seed);
         final JsonObject p = new JsonObject();
         p.addProperty("redraws", seat != null && seat.redraws);
-        p.addProperty("show_ai_hand", seat != null ? seat.showHands : showAll);
+        p.addProperty("show_ai_hand", showsHands());
         reply.add("practice", p);
         reply.addProperty("watching", watching);
         return reply;
@@ -486,6 +489,19 @@ final class HumanGame {
         return seat;
     }
 
+    PlayReasons reasons() {
+        return reasons;
+    }
+
+    /** Whose side the state shows, and so what a card may be called (PlayReasons). */
+    Player viewer() {
+        return viewer;
+    }
+
+    boolean showsHands() {
+        return seat != null ? seat.showHands : showAll;
+    }
+
     Player forcedFirst() {
         return forced;
     }
@@ -495,7 +511,7 @@ final class HumanGame {
     }
 
     JsonObject state() {
-        final JsonObject s = ViewState.of(game, viewer, seat != null ? seat.showHands : showAll, steps.get());
+        final JsonObject s = ViewState.of(game, viewer, showsHands(), steps.get());
         if (firstSeat >= 0) {
             s.addProperty("first", firstSeat);           // who plays first, from the coin toss on (mulligans too)
         }
@@ -554,13 +570,10 @@ final class HumanGame {
         }
         final List<GameLogEntry> entries = new ArrayList<>(game.getGameLog().getLogEntries(null));   // newest first
         final JsonArray log = new JsonArray();
-        final List<String> fresh = new ArrayList<>();
-        for (int i = 0; i < entries.size() - logSeen; i++) {
-            fresh.add(yours(entries.get(i).message()));
-        }
+        final List<GameLogEntry> fresh = new ArrayList<>(entries.subList(0, Math.max(0, entries.size() - logSeen)));
         logSeen = entries.size();
         Collections.reverse(fresh);
-        fresh.forEach(log::add);
+        fresh.forEach(e -> log.add(yours(e.message())));
         notes.forEach(log::add);
         notes.clear();
         if (!changed && log.size() == 0) {
@@ -572,6 +585,7 @@ final class HumanGame {
             m.add("state", state());
         }
         m.add("log", log);
+        m.add("why", reasons.of(fresh));
         send("update", m);
     }
 
@@ -590,6 +604,7 @@ final class HumanGame {
         m.addProperty("exact", exact);
         m.add("state", state());
         m.add("log", log);
+        m.add("why", reasons.of(entries));
         send("resumed", m);
     }
 

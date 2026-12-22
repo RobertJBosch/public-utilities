@@ -68,6 +68,17 @@ final class HumanController extends PlayerControllerHuman {
         return yes;
     }
 
+    /** Your play, before anything of it happens: why it's allowed is read now (PlayReasons), as DecisionHook does for an AI. */
+    @Override
+    public boolean playChosenSpellAbility(final SpellAbility chosen) {
+        owner.reasons().chosen(chosen);
+        try {
+            return super.playChosenSpellAbility(chosen);
+        } finally {
+            owner.reasons().done();
+        }
+    }
+
     @Override
     public boolean mulliganKeepHand(final Player mulliganingPlayer, final int cardsToReturn) {
         while (true) {

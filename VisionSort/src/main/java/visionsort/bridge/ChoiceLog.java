@@ -54,7 +54,7 @@ final class ChoiceLog {
                 log(chooser.getGame(), start(who(chooser)) + " chose for " + whose(sa.getActivatingPlayer()) + " "
                         + named(sa.getHostCard()) + ": \""
                         + HumanSeat.withoutIds(HumanSeat.clean(option.toUnsuppressedString())) + "\""
-                        + cantDo(chooser, option));
+                        + cantDo(chooser, option), sa.getHostCard());
             }
         } catch (final RuntimeException e) {
             System.err.println("VisionSort log: couldn't say what was chosen for " + numbered(sa.getHostCard()) + ": " + e);
@@ -76,14 +76,14 @@ final class ChoiceLog {
 
     /** A payment being asked, its words read before Forge resolves anything: afterwards the countered spell or the
      *  dead creature has moved. */
-    record Payment(Game game, String payer, String card, String cost, String otherwise) {
+    record Payment(Game game, String payer, String card, String cost, String otherwise, Card source) {
         void done(final boolean paid) {
-            log(game, start(card) + ": " + payer + (paid ? " paid " + cost : " didn't pay " + cost + " - " + otherwise));
+            log(game, start(card) + ": " + payer + (paid ? " paid " + cost : " didn't pay " + cost + " - " + otherwise), source);
         }
 
         /** Forge doesn't ask a person for a cost they can't pay (life): this stands in for "didn't pay". */
         void cantPay() {
-            log(game, start(payer) + " can't pay " + cost + " for " + card + ", so " + otherwise);
+            log(game, start(payer) + " can't pay " + cost + " for " + card + ", so " + otherwise, source);
         }
     }
 
@@ -94,7 +94,7 @@ final class ChoiceLog {
         }
         try {
             return new Payment(payer.getGame(), who(payer), named(sa.getHostCard()), Taxes.costSaid(cost, sa, payer),
-                    Taxes.otherwise(sa, payer));
+                    Taxes.otherwise(sa, payer), sa.getHostCard());
         } catch (final RuntimeException e) {
             System.err.println("VisionSort log: couldn't say what " + numbered(sa.getHostCard()) + " asks to be paid: " + e);
             return null;
@@ -128,7 +128,11 @@ final class ChoiceLog {
         return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
-    static void log(final Game game, final String line) {
+    /** card: the one the line is about, or null. Forge's own lines carry theirs; one written this way can't. */
+    static void log(final Game game, final String line, final Card card) {
         game.getGameLog().add(GameLogEntryType.STACK_RESOLVE, line);
+        if (card != null) {
+            PlayReasons.about(game, card);
+        }
     }
 }
