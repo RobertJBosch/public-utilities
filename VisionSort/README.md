@@ -326,12 +326,33 @@ and talks to it over stdin / stdout.
   - Seeds, checksums and replays are unchanged: nothing here is read by the checksums, writing to the log fires no
     game event, and a saved answer names an action by its number, not its label.
 
+- 0.20.0: `"ready"` has `"contract"`: 1, and so has the jar's manifest (`VisionSort-Contract`, with `VisionSort-Forge`, the
+  Forge version it's built for). VisionSort can then update the bridge without a new version of itself: it runs only a
+  bridge that says its own number ("The contract", below). Nothing else changes: seeds, checksums and replays are as in
+  0.19.0.
+
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
 
 ```
 java -cp <forge>/forge-gui-desktop-<version>-jar-with-dependencies.jar tools/GenerateHookedController.java src/main/java/visionsort/bridge/HookedControllerAi.java
 ```
+
+## The contract
+
+A fix to this bridge reaches VisionSorts that are already installed, so a new bridge talks to older apps. The contract
+is a number for what the two say to each other. A VisionSort runs only a bridge with its own number.
+
+**It goes up** when a VisionSort built for the current number would play wrong with the new bridge:
+- a command or a field that's removed or renamed
+- a field whose meaning changes
+- a new kind of decision, or a new message, that the app has to answer
+
+**It stays** for a bug fix, for a new field, and for a new message the app needn't answer: VisionSort passes over what it
+doesn't know. When in doubt, raise it: that only means the bridge waits for the next version of VisionSort.
+
+The number is in two places that must agree: `Protocol.CONTRACT`, which `"ready"` says, and `bridge.contract` in `pom.xml`,
+for the jar's manifest. Bridges before 0.20.0 have none.
 
 ## Requirements
 

@@ -10,7 +10,7 @@
 
   <groupId>visionsort</groupId>
   <artifactId>visionsort-forge-bridge</artifactId>
-  <version>0.19.0</version>
+  <version>0.20.0</version>
   <packaging>jar</packaging>
   <name>VisionSort Forge bridge</name>
 
@@ -24,6 +24,8 @@
   <properties>
     <!-- The Forge release this bridge is built and tested against. -->
     <forge.version>2.0.16</forge.version>
+    <!-- The contract with VisionSort: the same number as Protocol.CONTRACT. README.md, "The contract", says when it goes up. -->
+    <bridge.contract>1</bridge.contract>
     <!-- 25: VisionSort ships Java 25 LTS, and WorkClock rewrites Forge's AI classes with java.lang.classfile (24+). -->
     <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -61,6 +63,9 @@
             </manifest>
             <manifestEntries>
               <Premain-Class>visionsort.bridge.WorkClock</Premain-Class>
+              <!-- What VisionSort's packaging/publish_bridge.py checks before a bridge reaches installed apps -->
+              <VisionSort-Contract>${bridge.contract}</VisionSort-Contract>
+              <VisionSort-Forge>${forge.version}</VisionSort-Forge>
             </manifestEntries>
           </archive>
         </configuration>

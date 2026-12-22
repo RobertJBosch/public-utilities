@@ -45,14 +45,21 @@ import com.google.gson.JsonParser;
  * is running": Forge plays one game at a time. A stop for a game that isn't running is the normal
  * race of Stop pressed as a game ends (its result is already on its way): logged and ignored.
  *
- * On start-up, before any request: {"type":"ready","forge":"2.0.16","bridge":"0.16.0","startup_ms":...,
- * "repeatable":true} - "bridge" is this jar's own version (its manifest; missing when run from classes), so a
+ * On start-up, before any request: {"type":"ready","contract":1,"forge":"2.0.16","bridge":"0.20.0","startup_ms":...,
+ * "repeatable":true} - "contract" is CONTRACT, which VisionSort compares with its own; "bridge" is this jar's own version (its manifest; missing when run from classes), so a
  * save names the bridge that played it even when the jar isn't the one VisionSort pins.
  * A request that fails gets {"type":"error","message":...}; the bridge keeps serving. A reply with
  * "restart_required" (a game thread that wouldn't stop, or the JVM out of memory) is the last one:
  * the process exits after it, and VisionSort starts a new bridge.
  */
 final class Protocol {
+    /**
+     * What VisionSort and this bridge say to each other, as a number: VisionSort runs a bridge only when it's its own
+     * (0.20.0). It goes up when a VisionSort built for the current number would play wrong with this bridge - README.md,
+     * "The contract" - and never for a fix or a new field. The pom's bridge.contract, for the manifest, is the same.
+     */
+    static final int CONTRACT = 1;
+
     private final BufferedReader in;
     private final PrintStream out;
     // serializeNulls: a decision that chose nothing (a pass, a declined option) must say "chosen": null,
@@ -72,6 +79,7 @@ final class Protocol {
 
     void ready(final String forgeVersion, final long startupMs, final boolean repeatable) {
         final JsonObject m = message("ready", null);
+        m.addProperty("contract", CONTRACT);
         m.addProperty("forge", forgeVersion);
         final String bridge = Protocol.class.getPackage().getImplementationVersion();
         if (bridge != null) {
