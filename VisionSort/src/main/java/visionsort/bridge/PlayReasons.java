@@ -278,7 +278,8 @@ final class PlayReasons {
                 return;
             }
             final SpellAbility sa = si.getSpellAbility();
-            looking(kind(sa), sa.getHostCard(), () -> facts.put(e, onStack(sa)));
+            final int n = numbered(sa);                      // (first: facts that fail don't renumber the plays after them)
+            looking(kind(sa), sa.getHostCard(), () -> facts.put(e, onStack(sa, n)));
         } else if (event instanceof GameEventLandPlayed land) {
             final GameLogEntry e = newest();
             if (e == null || e.type() != GameLogEntryType.LAND || e.sourceCard() == null
@@ -295,19 +296,24 @@ final class PlayReasons {
                 : sa.isSpell() ? "cast" : "activate";
     }
 
-    private JsonObject onStack(final SpellAbility sa) {
+    /** This play's number: the one kept for it as it was paid for, or the next. */
+    private int numbered(final SpellAbility sa) {
+        final Integer promised = reserved.remove(key(sa.getHostCard(), sa.getActivatingPlayer()));
+        final int n = promised == null ? ++plays : promised;
+        recent.addLast(new Numbered(sa, n));
+        if (recent.size() > KEPT) {
+            recent.removeFirst();
+        }
+        return n;
+    }
+
+    private JsonObject onStack(final SpellAbility sa, final int number) {
         final String kind = kind(sa);
         final Card c = sa.getHostCard();
         final Player p = sa.getActivatingPlayer();
         final JsonObject o = about(kind, c);
         o.addProperty("seat", seat(p));
-        final Integer promised = reserved.remove(key(c, p));
-        final int n0 = promised == null ? ++plays : promised;
-        o.addProperty("n", n0);
-        recent.addLast(new Numbered(sa, n0));
-        if (recent.size() > KEPT) {
-            recent.removeFirst();
-        }
+        o.addProperty("n", number);
         final boolean seen = o.has("card");
         if (kind.equals("copy")) {
             return o;

@@ -80,8 +80,9 @@ import java.util.Set;
  * which come at the same places when the game is replayed. EventBus calls a listener for one kind of event before one for
  * all of them (Forge's log formatter), so what's held is written ahead of the line that event brings.
  *
- * A card's name is the one the viewer could see before or after the move (PlayReasons' test): one that went from a
- * library to another player's hand is counted, not named. This only looks: it draws no random number, fires no event, and
+ * A card's name is the one the viewer could see before the move, or can as the line is written (PlayReasons' test): one
+ * that went from a library to another player's hand is counted, not named. As it's written and not as it arrives, for
+ * Forge exiles a card face up and turns it down a moment later (Necropotence). This only looks: it draws no random number, fires no event, and
  * puts Forge's counters back (PlayReasons.looking). An AI's look-ahead plays on a copy of the game, which isn't listened to.
  */
 public final class Moves {
@@ -105,6 +106,10 @@ public final class Moves {
         boolean milled;
         JsonObject ref;
         String exiledWith = "";
+    }
+
+    /** A card in the line that's held. ref: as it was seen before the move or after it, or null; before: it was seen before. */
+    private record Gone(Card card, JsonObject ref, boolean before) {
     }
 
     /** What the cards of one line have in common. */
@@ -131,8 +136,7 @@ public final class Moves {
     private Same mill;                               // the cards of the "milled" line Forge is about to write: apart, for
     private final List<JsonObject> milled = new ArrayList<>();       // a replacement's own lines come between them (Rest in Peace)
     private boolean writing;                         // the line being added is ours
-    private final List<JsonObject> cards = new ArrayList<>();
-    private int hidden;
+    private final List<Gone> cards = new ArrayList<>();
     private int sacrificed = -1;                     // the card Forge just said is being sacrificed
     private boolean destroyed;                       // Forge just said a card is being destroyed: the next one to leave
     private boolean complained;
@@ -171,6 +175,9 @@ public final class Moves {
             final Map<AbilityKey, Object> params) {
         if (depth() < 2) {
             begun.clear();                           // (a move that came to nothing leaves its note behind)
+        }
+        if (cards.stream().anyMatch(g -> !g.before() && g.card().getId() == c.getId())) {
+            flush();                                 // it goes on: what's seen of it where it is now is asked now
         }
         final Moving outer = begun.get(c.getId());
         if (outer != null) {                         // replaced: what happened to it stays, and this is where it goes
@@ -262,9 +269,6 @@ public final class Moves {
                 : m.cause == null && to == ZoneType.Command && c.isCommander() ? "commander" : "";
         final JsonObject after = seen(c);
         final JsonObject ref = after != null ? after : m.ref;       // seen where it went, or where it came from
-        if (m.by != null && !m.by.has("card") && after != null && after.has("card") && itself(c, m.cause)) {
-            m.by = said(m.cause, m.paying);          // (a Leyline begins the game on the battlefield: hidden till it's there)
-        }
         final Same same = new Same(m.cause, m.via, how, m.paying, m.exiledWith, from, fromSeat, to, toSeat);
         if (m.discarded || from == ZoneType.Battlefield && (to == ZoneType.Graveyard || to == ZoneType.Exile)) {
             flush();                                 // Forge writes this one itself, next: only its facts are ours
@@ -288,11 +292,7 @@ public final class Moves {
             held = same;
             heldBy = m.by;
         }
-        if (ref == null) {
-            hidden++;
-        } else {
-            cards.add(ref);
-        }
+        cards.add(new Gone(c, ref, m.ref != null && m.ref.has("card")));
     }
 
     /** The moves with no line of ours. Everything else gets one. */
@@ -354,13 +354,23 @@ public final class Moves {
             return;
         }
         held = null;                                 // (first: adding the line tells whoever listens to the log)
-        final List<JsonObject> of = List.copyOf(cards);
-        final int unnamed = hidden;
-        final JsonObject by = heldBy;
+        final List<Gone> gone = List.copyOf(cards);
+        final JsonObject was = heldBy;
         cards.clear();
-        hidden = 0;
         heldBy = null;
         safely(null, () -> {
+            final List<JsonObject> of = new ArrayList<>();
+            JsonObject by = was;
+            for (final Gone g : gone) {
+                final JsonObject now = g.before() ? g.ref() : seen(g.card());
+                if (now != null) {
+                    of.add(now);
+                    if (by != null && !by.has("card") && now.has("card") && itself(g.card(), s.cause())) {
+                        by = said(s.cause(), s.paying());    // (a Leyline begins the game on the battlefield: hidden till then)
+                    }
+                }
+            }
+            final int unnamed = gone.size() - of.size();
             final JsonObject facts = facts(s, by, of, unnamed);
             writing = true;
             game.getGameLog().add(GameLogEntryType.ZONE_CHANGE, line(s, facts, of, unnamed));
