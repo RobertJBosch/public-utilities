@@ -37,6 +37,7 @@ import forge.game.spellability.SpellAbilityStackInstance;
 import forge.game.staticability.StaticAbility;
 import forge.game.staticability.StaticAbilityCastWithFlash;
 import forge.game.staticability.StaticAbilityMode;
+import forge.game.trigger.WrappedAbility;
 import forge.game.zone.Zone;
 import forge.game.zone.ZoneType;
 import forge.item.IPaperCard;
@@ -300,7 +301,7 @@ final class PlayReasons {
     private int numbered(final SpellAbility sa) {
         final Integer promised = reserved.remove(key(sa.getHostCard(), sa.getActivatingPlayer()));
         final int n = promised == null ? ++plays : promised;
-        recent.addLast(new Numbered(sa, n));
+        recent.addLast(new Numbered(unwrapped(sa), n));
         if (recent.size() > KEPT) {
             recent.removeFirst();
         }
@@ -654,9 +655,14 @@ final class PlayReasons {
         return o;
     }
 
+    /** On the stack a trigger is a wrapper around the ability that does the work, which is the one a move or a change is by. */
+    private static SpellAbility unwrapped(final SpellAbility sa) {
+        return sa instanceof WrappedAbility w ? w.getWrappedAbility() : sa;
+    }
+
     private int number(final SpellAbility root, final boolean paying) {
         for (final Numbered r : recent) {
-            if (r.sa() == root) {
+            if (r.sa() == unwrapped(root)) {
                 return r.n();
             }
         }

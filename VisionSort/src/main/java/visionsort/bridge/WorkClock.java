@@ -23,7 +23,11 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 /**
  * The AI's clock, made of work instead of time: a Java agent (-javaagent:the bridge jar) that rewrites Forge's AI
@@ -40,9 +44,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * Only forge/ai has its clock changed: the bridge's own timeouts (a game's time limit, a stuck game) keep real time.
  *
- * One more class is rewritten as it loads, for the log (0.19.0): GameAction, whose changeZone moves every card. It knows
- * what moves it, and the event it fires doesn't say, so its first act is now a call to Moves.moving, which takes a note.
- * Nothing in the method itself is changed.
+ * A few more methods are given a first act as their class loads, for the log (0.19.0, HOOKS): a call that tells Moves or
+ * Changes what's about to happen, for Forge's events leave it out - what moves a card, which ability is being carried
+ * out, who rolls. Nothing in the methods themselves is changed.
  */
 public final class WorkClock {
     /**
@@ -57,8 +61,6 @@ public final class WorkClock {
     private static final long START = 1_000_000_000L;
     private static final AtomicLong NOW = new AtomicLong(START);
     private static final String OWNER = "java/lang/System";
-    /** The class whose changeZone moves every card, and tells Moves first (0.19.0). */
-    private static final String MOVER = "forge/game/GameAction";
     private static final ClassDesc SELF = ClassDesc.of(WorkClock.class.getName());
     private static volatile boolean installed;
     private static final AtomicLong REWRITTEN = new AtomicLong();
@@ -89,12 +91,12 @@ public final class WorkClock {
             @Override
             public byte[] transform(final ClassLoader loader, final String name, final Class<?> redefining,
                                     final ProtectionDomain domain, final byte[] bytes) {
-                if (name == null || !name.startsWith("forge/ai/") && !name.equals(MOVER)) {
+                if (name == null || !name.startsWith("forge/ai/") && !HOOKED.contains(name)) {
                     return null;
                 }
                 try {
-                    if (name.equals(MOVER)) {
-                        return listening(bytes);
+                    if (HOOKED.contains(name)) {
+                        return listening(name, bytes);
                     }
                     return rewrite(bytes);
                 } catch (Throwable t) {
@@ -136,22 +138,57 @@ public final class WorkClock {
                 && i.typeSymbol().descriptorString().equals("()J");
     }
 
-    /** GameAction with a call to Moves.moving(from, to, card, cause, params) at the start of changeZone. */
-    static byte[] listening(final byte[] bytes) {
+    /** A call to `to`.`name`(...) put at the start of a method of Forge's, handing on some of its local variables. */
+    private record Hook(String in, String method, int params, String to, String name, MethodTypeDesc type, int... slots) {
+    }
+
+    private static MethodTypeDesc takes(final String... classes) {
+        return MethodTypeDesc.of(ConstantDescs.CD_void, Arrays.stream(classes).map(ClassDesc::of).toList());
+    }
+
+    private static final String CHANGES = "visionsort.bridge.Changes";
+    private static final String CARD = "forge.game.card.Card";
+    private static final String GAME = "forge.game.Game";
+    private static final String PLAYER = "forge.game.player.Player";
+    private static final String ABILITY = "forge.game.spellability.SpellAbility";
+    private static final List<Hook> HOOKS = List.of(
+            // (this, zoneFrom, zoneTo, c, position, cause, params)
+            new Hook("forge/game/GameAction", "changeZone", 6, "visionsort.bridge.Moves", "moving",
+                    takes("forge.game.zone.Zone", "forge.game.zone.Zone", CARD, ABILITY, "java.util.Map"), 1, 2, 3, 5, 6),
+            new Hook("forge/game/GameAction", "controllerChangeZoneCorrection", 1, CHANGES, "controlled", takes(CARD), 1),
+            new Hook("forge/game/ability/AbilityUtils", "resolveApiAbility", 2, CHANGES, "resolving", takes(ABILITY, GAME), 0, 1),
+            new Hook("forge/game/card/Card", "addCloneState", 2, CHANGES, "cloned",
+                    takes(CARD, "forge.game.card.CardCloneStates"), 0, 1),
+            new Hook("forge/game/Game", "setMonarch", 1, CHANGES, "monarch", takes(GAME, PLAYER), 0, 1),
+            new Hook("forge/game/Game", "setHasInitiative", 1, CHANGES, "initiative", takes(GAME, PLAYER), 0, 1),
+            // (amount, sides, ignore, rollsResult, ignored, ignoreChosenMap, dicePTExchanges, player, repParams)
+            new Hook("forge/game/ability/effects/RollDiceEffect", "rollAction", 9, CHANGES, "rolling", takes(PLAYER), 7));
+    private static final Set<String> HOOKED = HOOKS.stream().map(Hook::in).collect(Collectors.toSet());
+
+    /** The class with its hooks' calls in place. One whose method isn't there is said, and the log does without it. */
+    static byte[] listening(final String name, final byte[] bytes) {
+        byte[] out = bytes;
+        for (final Hook h : HOOKS) {
+            if (h.in().equals(name)) {
+                out = listening(h, out);
+            }
+        }
+        return out;
+    }
+
+    private static byte[] listening(final Hook h, final byte[] bytes) {
         final ClassFile cf = ClassFile.of();
         final ClassModel model = cf.parse(bytes);
-        final MethodTypeDesc type = MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.of("forge.game.zone.Zone"),
-                ClassDesc.of("forge.game.zone.Zone"), ClassDesc.of("forge.game.card.Card"),
-                ClassDesc.of("forge.game.spellability.SpellAbility"), ConstantDescs.CD_Map);
         final boolean[] found = new boolean[1];
         final byte[] out = cf.transformClass(model, ClassTransform.transformingMethodBodies(
-                m -> m.methodName().equalsString("changeZone") && m.methodTypeSymbol().parameterCount() == 6,
+                m -> m.methodName().equalsString(h.method()) && m.methodTypeSymbol().parameterCount() == h.params(),
                 new CodeTransform() {
                     @Override
                     public void atStart(final CodeBuilder code) {
-                        // (this, zoneFrom, zoneTo, c, position, cause, params)
-                        code.aload(1).aload(2).aload(3).aload(5).aload(6)
-                                .invokestatic(ClassDesc.of("visionsort.bridge.Moves"), "moving", type);
+                        for (final int slot : h.slots()) {
+                            code.aload(slot);
+                        }
+                        code.invokestatic(ClassDesc.of(h.to()), h.name(), h.type());
                         found[0] = true;
                     }
 
@@ -161,8 +198,9 @@ public final class WorkClock {
                     }
                 }));
         if (!found[0]) {
-            System.err.println("VisionSort log: Forge's changeZone isn't as expected, so lines won't say what moved a card");
-            return null;
+            System.err.println("VisionSort log: Forge's " + h.in() + "." + h.method()
+                    + " isn't as expected, so lines won't say all they could");
+            return bytes;
         }
         return out;
     }

@@ -125,6 +125,7 @@ public final class Moves {
 
     private final Game game;
     private final PlayReasons reasons;               // null in a Test game: its log goes without facts
+    private final Changes changes;                   // what changed besides: held and written with the moves
     private final Map<Integer, Moving> begun = new HashMap<>();
     private final Map<Integer, JsonObject> forgesOwn = new HashMap<>();     // a card -> the facts of the line Forge is about to write
     private SpellAbility lastCause;                  // the last cause put in words, for the many cards one ability moves
@@ -144,6 +145,7 @@ public final class Moves {
     private Moves(final Game game, final PlayReasons reasons) {
         this.game = game;
         this.reasons = reasons;
+        this.changes = Changes.attach(game, reasons, this);
     }
 
     static Moves attach(final Game g, final PlayReasons reasons) {
@@ -157,7 +159,7 @@ public final class Moves {
     static void flush(final Game g) {
         final Moves m = current;
         if (m != null && m.game == g) {
-            m.flush();
+            m.flushAll();
         }
     }
 
@@ -167,7 +169,7 @@ public final class Moves {
             final Map<AbilityKey, Object> params) {
         final Moves m = current;
         if (m != null && c != null && c.getGame() == m.game) {
-            m.safely(c, () -> m.begin(from, to, c, cause, params));
+            m.safely("move", c, () -> m.begin(from, to, c, cause, params));
         }
     }
 
@@ -175,9 +177,10 @@ public final class Moves {
             final Map<AbilityKey, Object> params) {
         if (depth() < 2) {
             begun.clear();                           // (a move that came to nothing leaves its note behind)
+            changes.nothingMoves();
         }
-        if (cards.stream().anyMatch(g -> !g.before() && g.card().getId() == c.getId())) {
-            flush();                                 // it goes on: what's seen of it where it is now is asked now
+        if (changes.holds(c) || cards.stream().anyMatch(g -> !g.before() && g.card().getId() == c.getId())) {
+            flushAll();                              // it goes on: what's seen of it where it is now is asked now
         }
         final Moving outer = begun.get(c.getId());
         if (outer != null) {                         // replaced: what happened to it stays, and this is where it goes
@@ -251,9 +254,16 @@ public final class Moves {
     public void before(final GameEventCardChangeZone e) {
         final Card c = e.card() == null ? null : game.findByView(e.card());
         if (c != null && e.to() != null) {
-            safely(c, () -> moved(c, e.from() == null ? ZoneType.None : e.from().zoneType(), seat(e.from() == null ? null
-                    : game.getPlayer(e.from().player())), e.to().zoneType(), seat(game.getPlayer(e.to().player()))));
+            safely("move", c, () -> {
+                moved(c, e.from() == null ? ZoneType.None : e.from().zoneType(), seat(e.from() == null ? null
+                        : game.getPlayer(e.from().player())), e.to().zoneType(), seat(game.getPlayer(e.to().player())));
+                arrived(c.getId());
+            });
         }
+    }
+
+    private synchronized void arrived(final int card) {
+        changes.arrived(card);
     }
 
     private synchronized void moved(final Card c, final ZoneType from, final int fromSeat, final ZoneType to, final int toSeat) {
@@ -271,7 +281,7 @@ public final class Moves {
         final JsonObject ref = after != null ? after : m.ref;       // seen where it went, or where it came from
         final Same same = new Same(m.cause, m.via, how, m.paying, m.exiledWith, from, fromSeat, to, toSeat);
         if (m.discarded || from == ZoneType.Battlefield && (to == ZoneType.Graveyard || to == ZoneType.Exile)) {
-            flush();                                 // Forge writes this one itself, next: only its facts are ours
+            flushAll();                              // Forge writes this one itself, next: only its facts are ours
             if (reasons != null) {
                 final JsonObject facts = facts(same, m.by, ref == null ? List.of() : List.of(ref), ref == null ? 1 : 0);
                 forgesOwn.put(c.getId(), facts);
@@ -287,8 +297,8 @@ public final class Moves {
             milled.add(ref);
             return;
         }
-        if (held == null || !held.like(same)) {
-            flush();
+        if (held == null || !held.like(same) || changes.between()) {
+            flushAll();
             held = same;
             heldBy = m.by;
         }
@@ -347,9 +357,14 @@ public final class Moves {
     }
 
     // --- 3. the line ------------------------------------------------------------------------------------------------
-    private synchronized void flush() {
-        final Same s = held;
+    synchronized void flushAll() {
+        flush();
+        changes.flush();
         lastCause = null;                            // (what's read of an ability is good for one go of moves)
+    }
+
+    private void flush() {
+        final Same s = held;
         if (s == null) {
             return;
         }
@@ -358,7 +373,7 @@ public final class Moves {
         final JsonObject was = heldBy;
         cards.clear();
         heldBy = null;
-        safely(null, () -> {
+        safely("move", null, () -> {
             final List<JsonObject> of = new ArrayList<>();
             JsonObject by = was;
             for (final Gone g : gone) {
@@ -372,13 +387,29 @@ public final class Moves {
             }
             final int unnamed = gone.size() - of.size();
             final JsonObject facts = facts(s, by, of, unnamed);
-            writing = true;
-            game.getGameLog().add(GameLogEntryType.ZONE_CHANGE, line(s, facts, of, unnamed));
-            writing = false;
-            if (reasons != null) {
-                reasons.newestIs(facts);
-            }
+            write(GameLogEntryType.ZONE_CHANGE, line(s, facts, of, unnamed), facts);
         });
+    }
+
+    /** A line of ours, with its facts. */
+    void write(final GameLogEntryType type, final String line, final JsonObject facts) {
+        writing = true;
+        game.getGameLog().add(type, line);
+        writing = false;
+        if (reasons != null) {
+            reasons.newestIs(facts);
+        }
+    }
+
+    /** Whether this card is on its way somewhere (only while it is: what's left of a move that failed goes with the next). */
+    boolean arriving(final int card) {
+        return begun.containsKey(card);
+    }
+
+    /** The card as the viewer saw it before the move it's in, or null. */
+    JsonObject before(final int card) {
+        final Moving m = begun.get(card);
+        return m == null ? null : m.ref;
     }
 
     private JsonObject facts(final Same s, final JsonObject by, final List<JsonObject> of, final int unnamed) {
@@ -507,13 +538,13 @@ public final class Moves {
         return ChoiceLog.whose(game.getRegisteredPlayers().get(seat));
     }
 
-    private int seat(final Player p) {
+    int seat(final Player p) {
         return p == null ? -1 : ViewState.seatOf(game.getRegisteredPlayers(), p);
     }
 
     // --- who may see what: PlayReasons' word for it, and in a Test game nobody sees a hand, a library or a face-down card
     /** The card as a WHY has it, or null for one the viewer can't see where it is now. */
-    private JsonObject seen(final Card c) {
+    JsonObject seen(final Card c) {
         if (reasons != null) {
             final JsonObject o = reasons.about("move", c);
             return o.has("card") ? o : c.isInZone(ZoneType.Hand) || c.isInZone(ZoneType.Library) ? null : o;
@@ -526,11 +557,21 @@ public final class Moves {
         return o;
     }
 
-    private String named(final Card c) {
+    /** The card behind a WHY's `by` when no ability did it (a static ability's). */
+    JsonObject card(final String kind, final Card c) {
+        if (reasons != null) {
+            return reasons.about(kind, c);
+        }
+        final JsonObject o = new JsonObject();
+        o.addProperty("name", named(c));
+        return o;
+    }
+
+    String named(final Card c) {
         return reasons != null ? reasons.named(c) : ChoiceLog.named(c);
     }
 
-    private JsonObject by(final SpellAbility cause, final boolean paying) {
+    JsonObject by(final SpellAbility cause, final boolean paying) {
         if (cause == null || cause != lastCause || paying != lastPaying) {
             lastCause = cause;
             lastPaying = paying;
@@ -560,9 +601,9 @@ public final class Moves {
         return host.isImmutable() && host.getEffectSource() == null && host.getName().contains("Effect");
     }
 
-    private void safely(final Card c, final Runnable look) {
+    void safely(final String kind, final Card c, final Runnable look) {
         if (reasons != null) {
-            reasons.looking("move", c, look);
+            reasons.looking(kind, c, look);
             return;
         }
         final int[] ids = GameIds.mark();
@@ -582,116 +623,116 @@ public final class Moves {
     // --- every event Forge's formatter writes a line for: what's held goes first ------------------------------------
     @Subscribe
     public void before(final GameEventAddLog e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventAttackersDeclared e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventBlockersDeclared e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventCardDamaged e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventCardForetold e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventCardModeChosen e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventCardPlotted e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventDayTimeChanged e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventDoorChanged e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventGameOutcome e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventLandPlayed e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventPlayerControl e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventPlayerDamaged e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventPlayerLivesChanged e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventPlayerPoisoned e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventPlayerRadiation e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventRandomLog e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventScry e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventSpellAbilityCast e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventSpellResolved e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventSurveil e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventTurnBegan e) {
-        flush();
+        flushAll();
     }
 
     @Subscribe
     public void before(final GameEventTurnPhase e) {
-        flush();
+        flushAll();
     }
 }

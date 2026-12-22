@@ -252,6 +252,21 @@ and talks to it over stdin / stdout.
     sent it there instead), `"exiled_with"` (whose exile ended) and `"by"`, what moved it: `{"kind", "name", "card"?, "seat",
     "text"?, "cause"?, "n"?}`, left out when the game doesn't say. `"n"` numbers each play, trigger and copy, on its own line
     and here. `WorkClock`'s agent has `GameAction.changeZone` tell `Moves` the cause, which its event leaves out.
+  - `Changes`: lines for what changed on the board, "Burst of Strength put a +1/+1 counter on Spike Feeder (now 3).", in a Test
+    game's log as well. `"kind"` is `"change"`; the first card's fields, `"cards"` and `"hidden"` as a move's (none for a line
+    about a player); `"what"`; `"seat"`, whom it's about; `"by"` and `"paying"` as a move's. With each `"what"`:
+    - `"counters"`: `"type"`, `"amount"` (below 0: taken off), `"now"` (each of `"cards"` has its own) and `"entered"` (true: the
+      card came with them). `"player_counters"`: the same for a player; poison and radiation have Forge's lines.
+    - `"control"`: `"from_seat"`, and `"back"` (true: its owner's again, because what gave it away ended).
+    - `"attached"` and `"unattached"`: `"to"` and `"from"`, `{"name", "card"?}`, or `"to_seat"` / `"from_seat"` for a player.
+    - `"copy"`: `"of"`, `"was"` (the card's own name) and `"over"` (true: it ended). `"phased"`: `"out"`. `"regenerated"`.
+    - `"coin"`: `"heads"`. `"dice"`: `"sides"`, `"rolls"`. `"monarch"`, `"initiative"`: `"from_seat"`. `"speed"`: `"was"`, `"now"`.
+    - Sent with facts only, for a log that can leave them out: `"shuffled"`; `"tapped"` and `"untapped"`, by an effect, not a cost;
+      `"stats"`: `"change"` ("+3/+3"), or `"size"` ("2/2") for what became a creature, `"gained"` and `"lost"` (keywords).
+  - What caused a change isn't in Forge's events. `WorkClock`'s agent has `AbilityUtils.resolveApiAbility`, the one method that
+    carries out abilities, tell `Changes` which; a change looks up the call stack for the nearest: that, a cost being paid,
+    the end of an effect, or a static ability. When there's none, `"by"` is left out. The same agent has Forge's own methods
+    tell of control, copies, the monarch and the initiative, which fire no event, and of who rolls dice.
   - `"kind"` `"step"` and `"mana"`: a step's name, a card tapped for mana. Nothing else is sent with them.
   - A question is always asked with its own text and buttons. While an opponent took its time, Forge's "Waiting for
     Konstari..." could be sent in its place on a busy PC, with nothing to pick, or a resumed game went another way.
@@ -262,8 +277,7 @@ and talks to it over stdin / stdout.
     or an offering; before, it paid nothing.
   - The timing, the zone and what allowed it are read when the play is chosen, before anything of it happens
     (`playChosenSpellAbility`, for people and AIs alike), and the cost once it's on the stack (`PlayReasons`). It only
-    looks: ids it uses up are given back, no random number is drawn, nothing is written to the game's log, and the
-    checksums don't read it. An error leaves the line with its card only, and one line in bridge.log for each kind of
+    looks: ids it uses up are given back, no random number is drawn, and the checksums don't read it or the log. An error leaves the line with its card only, and one line in bridge.log for each kind of
     play. `-Dvisionsort.why.fail=<kind>` makes the facts of a kind fail, for VisionSort's test that a game goes on
     unchanged. A Test run doesn't gather them.
 - 0.18.0: what cards keep (VisionSort's report #19) and what players chose and paid (its report #17), for

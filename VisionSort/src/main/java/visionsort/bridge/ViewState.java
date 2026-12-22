@@ -378,7 +378,7 @@ final class ViewState {
         } else {
             o.add("attached_to", JsonNull.INSTANCE);
         }
-        final JsonArray keywords = shownKeywords(c.getUnhiddenKeywords(), c.getHiddenExtrinsicKeywords());
+        final JsonArray keywords = keywords(c);
         o.add("keywords", keywords);
         // combat-requirements: who goaded it (any player's creature, the table marks it), and a chosen direction
         // (Pramikon, Sky Rampart; Mystic Barrier) - only when there is one, as older states didn't say
@@ -621,6 +621,11 @@ final class ViewState {
     }
 
     /** The shown keywords by title, in SHOWN_KEYWORDS' order, then the lure family's: each once. */
+    /** The keywords a permanent is shown with (Changes compares them). */
+    static JsonArray keywords(final Card c) {
+        return shownKeywords(c.getUnhiddenKeywords(), c.getHiddenExtrinsicKeywords());
+    }
+
     private static JsonArray shownKeywords(final Iterable<forge.game.keyword.KeywordInterface> all,
             final Iterable<String> hidden) {
         final java.util.LinkedHashSet<String> titles = new java.util.LinkedHashSet<>();
