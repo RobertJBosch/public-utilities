@@ -259,6 +259,9 @@ public final class Moves {
                 : m.cause == null && to == ZoneType.Command && c.isCommander() ? "commander" : "";
         final JsonObject after = seen(c);
         final JsonObject ref = after != null ? after : m.ref;       // seen where it went, or where it came from
+        if (m.by != null && !m.by.has("card") && after != null && after.has("card") && itself(c, m.cause)) {
+            m.by = said(m.cause, m.paying);          // (a Leyline begins the game on the battlefield: hidden till it's there)
+        }
         final Same same = new Same(m.cause, m.via, how, m.paying, m.exiledWith, from, fromSeat, to, toSeat);
         if (m.discarded || from == ZoneType.Battlefield && (to == ZoneType.Graveyard || to == ZoneType.Exile)) {
             flush();                                 // Forge writes this one itself, next: only its facts are ours
@@ -306,6 +309,12 @@ public final class Moves {
     private static boolean ofItsOwn(final Card c, final ZoneType to, final Moving m) {
         return m.cause == null || (to == ZoneType.Battlefield || to == ZoneType.Graveyard) && m.cause.getHostCard() != null
                 && m.cause.getHostCard().getId() == c.getId();
+    }
+
+    /** Whether the card is moved by its own ability. */
+    private static boolean itself(final Card c, final SpellAbility cause) {
+        final Card host = cause.getRootAbility().getHostCard();
+        return host != null && host.getId() == c.getId();
     }
 
     private static boolean made(final ZoneType from) {
@@ -529,9 +538,13 @@ public final class Moves {
         return o;
     }
 
-    /** An effect of the rules themselves, kept as a card with no card behind it (the commander's own replacement). */
+    /**
+     * An effect Forge keeps as a card with no card behind it and a name of its own making ("Commander Effect", "Keyword
+     * Effects"). The Ring, The Monarch, The Initiative and Radiation are kept so too, but those a player knows: seen in a
+     * saved game, the discard of a Ring-bearer's attack was nobody's.
+     */
     private static boolean effectOnly(final Card host) {
-        return host.isImmutable() && host.getEffectSource() == null;
+        return host.isImmutable() && host.getEffectSource() == null && host.getName().contains("Effect");
     }
 
     private void safely(final Card c, final Runnable look) {
