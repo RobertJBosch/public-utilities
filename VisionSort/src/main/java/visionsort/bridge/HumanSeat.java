@@ -30,6 +30,7 @@ import com.google.gson.JsonObject;
 import forge.LobbyPlayer;
 import forge.card.CardStateName;
 import forge.card.MagicColor;
+import forge.card.mana.ManaCostShard;
 import forge.deck.CardPool;
 import forge.game.Game;
 import forge.game.GameEntity;
@@ -176,6 +177,7 @@ final class HumanSeat {
     private volatile boolean aborted;
     // event-thread state
     private Input shown;                  // the input the last decision was about
+    private TapsForCost tapping;          // your cards are being taken to help pay: a color asked meanwhile is for one of them
     private boolean applying;             // an answer is being applied: collect Forge's complaints
     private String complaint;
     private boolean awaitingAsync;        // Auto pay runs on a game thread: its result comes later
@@ -615,6 +617,8 @@ final class HumanSeat {
             blockers(in, reuse);
         } else if (in instanceof InputConfirm) {
             confirm(in, reuse);
+        } else if (TapsForCost.of(in) instanceof TapsForCost taps && !answeredByOk()) {
+            tapsForCost(taps, in, reuse);
         } else {
             final Selection sel = selection(in);
             if (sel != null && (!sel.cards().isEmpty() || !sel.targets().isEmpty())) {
@@ -657,7 +661,7 @@ final class HumanSeat {
         } finally {
             applying = false;
         }
-        if (problem == null) {
+        if (problem == null && (p.kind().equals("confirm") || TapsForCost.of(p.input()) == null)) {     // (tap records its own)
             record(p, a);
         }
         if (awaitingAsync) {
@@ -770,6 +774,9 @@ final class HumanSeat {
                 return null;
             }
             case "targets", "choose" -> {
+                if (TapsForCost.of(in) instanceof TapsForCost taps) {
+                    return tap(taps, p, a);
+                }
                 return picks(p, in, a.getAsJsonArray("picks"));
             }
             case "attackers" -> {
@@ -1499,6 +1506,74 @@ final class HumanSeat {
         f.addProperty("ordered", false);
         f.addProperty("can_cancel", false);
         send("choose", "Put " + n + (n == 1 ? " card" : " cards") + " on the bottom of your library", f, in, hand, null, reuse);
+    }
+
+    /** Convoke, improvise, waterbend: which cards to tap to help pay, none being an answer too (TapsForCost). */
+    private void tapsForCost(final TapsForCost taps, final Input in, final int reuse) {
+        final List<Object> cards = new ArrayList<>(taps.cards);
+        final JsonArray opts = new JsonArray();
+        cards.forEach(c -> opts.add(option(c)));
+        final JsonObject f = new JsonObject();
+        f.add("options", opts);
+        f.addProperty("min", 0);
+        f.addProperty("max", taps.most());
+        f.addProperty("ordered", false);
+        f.addProperty("can_cancel", enabled[1]);
+        final CardView about = taps.spell;
+        if (about != null) {
+            f.addProperty("card", about.getId());
+            f.addProperty("card_name", about.getName());
+        }
+        send("choose", taps.keyword + (about == null ? "" : " for " + about.getName()) + ": tap any of these to help pay "
+                + braces(taps.cost().toString(false, me.getManaPool())), f, in, cards, null, reuse);
+    }
+
+    /** Is a saved game from before 0.19.0 replaying its answer to this? It was asked as a confirm with only OK then, and
+     *  goes on as it did. */
+    private boolean answeredByOk() {
+        return replaying && "confirm".equals(str(replay.peekFirst(), "kind"));
+    }
+
+    /** The cards you chose to tap, all of them or none. Recorded before Forge takes them: it may ask what one of two colors
+     *  pays for, and a replay needs the answers in the order they were asked. */
+    private String tap(final TapsForCost taps, final Pending p, final JsonObject a) {
+        final String wrong = picksProblem(a, p.options().size(), 0, taps.most());
+        if (wrong != null) {
+            return wrong;
+        }
+        final List<Card> chosen = new ArrayList<>();
+        a.getAsJsonArray("picks").forEach(e -> chosen.add((Card) p.options().get(e.getAsInt())));
+        final List<Card> order = taps.fits(chosen);
+        if (order == null) {
+            return "Those can't all help to pay " + braces(taps.cost().toString(false, me.getManaPool())) + ": tap fewer, or others";
+        }
+        record(p, a);
+        tapping = taps;
+        try {
+            for (int i = 0; i < order.size(); i++) {
+                taps.before(order.subList(i + 1, order.size()));
+                p.input().selectCard(order.get(i), null, null);
+            }
+        } finally {
+            tapping = null;
+        }
+        if (!finished(p.input())) {
+            p.input().selectButtonOK();
+        }
+        return null;
+    }
+
+    /** What a creature of several colors pays for, asked while your cards are taken (tap); null when Forge asks for
+     *  something else. Asked only when it makes a difference. */
+    Byte colorToPay(final Card c) {
+        final TapsForCost taps = tapping;
+        if (taps == null) {
+            return null;
+        }
+        final Map<ManaCostShard, Byte> can = taps.choices(c);
+        final List<ManaCostShard> symbols = new ArrayList<>(can.keySet());
+        return can.get(symbols.size() == 1 ? symbols.get(0) : choose("What does " + ViewState.nameOf(c, me) + " pay for?", 1, 1,
+                symbols, s -> s == ManaCostShard.GENERIC ? "{1}" : s.toString(), false, c.getView()).get(0));
     }
 
     /** The attackers decision: who can attack, the defenders, and (combat-requirements) must_attack / cant_attack /

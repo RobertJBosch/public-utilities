@@ -8,10 +8,12 @@
  */
 package visionsort.bridge;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
 import forge.LobbyPlayer;
+import forge.card.ColorSet;
 import forge.card.mana.ManaCost;
 import forge.card.mana.ManaCostShard;
 import forge.game.Game;
@@ -22,7 +24,10 @@ import forge.game.card.CardCollectionView;
 import forge.game.cost.Cost;
 import forge.game.cost.CostPartMana;
 import forge.game.mana.ManaConversionMatrix;
+import forge.game.mana.ManaCostBeingPaid;
 import forge.game.player.Player;
+import forge.game.spellability.AlternativeCost;
+import forge.game.spellability.OptionalCost;
 import forge.game.spellability.SpellAbility;
 import forge.game.staticability.StaticAbility;
 import forge.game.zone.ZoneType;
@@ -101,6 +106,47 @@ final class HumanController extends PlayerControllerHuman {
         } finally {
             owner.reasons().paid(went);
         }
+    }
+
+    /**
+     * Auto pays for an emerge cost too (0.19.0). Forge finds out whether Auto could pay with a payment of its own that it
+     * takes back, and that one forgets which creature is sacrificed (CostPayment.handleOfferings); Auto then finds none and
+     * pays nothing, however often it's pressed (seen: Wretched Gryff, 2026-12-22). The creature's mana value is off the
+     * cost by now and Forge sacrifices it once the mana is paid, so while you pay, the mana is all there is to it. An
+     * offering is the same.
+     */
+    @Override
+    public boolean applyManaToCost(final ManaCostBeingPaid toPay, final SpellAbility sa, final String prompt,
+            final ManaConversionMatrix matrix, final boolean effect) {
+        final AlternativeCost emerge = sa.isEmerge() ? sa.getAlternativeCost() : null;
+        final boolean offering = sa.isOffering() && sa.getOptionalCosts() instanceof Collection<OptionalCost>;
+        if (emerge == null && !offering) {
+            return super.applyManaToCost(toPay, sa, prompt, matrix, effect);
+        }
+        if (emerge != null) {
+            sa.setAlternativeCost(null);
+        }
+        if (offering) {
+            ((Collection<OptionalCost>) sa.getOptionalCosts()).remove(OptionalCost.Offering);
+        }
+        try {
+            return super.applyManaToCost(toPay, sa, prompt, matrix, effect);
+        } finally {
+            if (emerge != null) {
+                sa.setAlternativeCost(emerge);
+            }
+            if (offering) {
+                ((Collection<OptionalCost>) sa.getOptionalCosts()).add(OptionalCost.Offering);
+            }
+        }
+    }
+
+    /** What a creature of two colors pays for with convoke: asked by the seat, which knows the cards tapped after it. */
+    @Override
+    public byte chooseColorAllowColorless(final String message, final Card c, final ColorSet colors) {
+        final HumanSeat seat = owner.seat();
+        final Byte color = seat == null ? null : seat.colorToPay(c);
+        return color != null ? color : super.chooseColorAllowColorless(message, c, colors);
     }
 
     @Override

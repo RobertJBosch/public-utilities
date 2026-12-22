@@ -241,6 +241,10 @@ and talks to it over stdin / stdout.
   - A trigger has `"cause"`, what set it off (`TriggerCause`): `{"why", "card"?, "cards"?, "seat"?, "amount"?, "to"?,
     "to_seat"?, "step"?}`, `"why"` a code such as `"entered"`, `"died"`, `"attacked"`, `"cast"`, `"damage"` or `"step"`. A
     drawn card isn't named. A kind of trigger without a code has no `"cause"`.
+  - Two fixes for the seat VisionSort plays. Convoke, improvise and waterbend are asked as a `"choose"` with every card that
+    could help (`"min"`: 0; `TapsForCost`), and a creature of several colors asks what it pays for when that matters; before,
+    it was a `"confirm"` with only OK, and a saved game that answered that goes on as it did. Auto pays for an emerge cost
+    or an offering; before, it paid nothing.
   - The timing, the zone and what allowed it are read when the play is chosen, before anything of it happens
     (`playChosenSpellAbility`, for people and AIs alike), and the cost once it's on the stack (`PlayReasons`). It only
     looks: ids it uses up are given back, no random number is drawn, nothing is written to the game's log, and the
