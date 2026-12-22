@@ -18,6 +18,7 @@ import forge.game.GameLogEntryType;
 import forge.game.GameStage;
 import forge.game.ability.AbilityKey;
 import forge.game.card.Card;
+import forge.game.cost.CostPartWithList;
 import forge.game.event.GameEventAddLog;
 import forge.game.event.GameEventAttackersDeclared;
 import forge.game.event.GameEventBlockersDeclared;
@@ -182,11 +183,13 @@ public final class Moves {
         m.discarded = params != null && params.containsKey(AbilityKey.Discard);
         final CostPaymentStack.Entry cost = game.costPaymentStack.peek();
         final SpellAbility paid = cost == null ? null : cost.payment().getAbility();
-        // two costs move cards without a cause: delve, and a discard (cycling)
-        final SpellAbility unsaid = cause != null ? null : m.discarded ? paid
+        // most costs move their cards without a cause (a pitched card, ninjutsu, cycling, eternalize): the part being paid says so
+        final SpellAbility unsaid = cause != null ? null
+                : paid != null && (m.discarded || cost.cost() instanceof CostPartWithList) ? paid
                 : to.is(ZoneType.Exile) && is(from, ZoneType.Graveyard) ? delving(c) : null;
         m.cause = unsaid != null ? unsaid : cause;
-        m.paying = unsaid != null || cause != null && paid != null && paid.getRootAbility() == cause.getRootAbility();
+        m.paying = unsaid != null || cause != null && (paid != null && paid.getRootAbility() == cause.getRootAbility()
+                || c.equals(cause.getSacrificedAsEmerge()) || c.equals(cause.getSacrificedAsOffering()));
         m.by = by(m.cause, m.paying);
         m.sacrificed = sacrificed == c.getId();
         m.destroyed = destroyed && !m.sacrificed && is(from, ZoneType.Battlefield);
