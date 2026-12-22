@@ -130,6 +130,7 @@ final class ChoiceLog {
 
     /** card: the one the line is about, or null. Forge's own lines carry theirs; one written this way can't. */
     static void log(final Game game, final String line, final Card card) {
+        Moves.flush(game);                                   // what moved before this is told before it
         game.getGameLog().add(GameLogEntryType.STACK_RESOLVE, line);
         if (card != null) {
             PlayReasons.about(game, card);

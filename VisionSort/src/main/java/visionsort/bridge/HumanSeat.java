@@ -421,6 +421,7 @@ final class HumanSeat {
     // --- decisions out ------------------------------------------------------------------------------------
     private synchronized int send(final String kind, final String text, final JsonObject fields, final Input input,
             final List<Object> options, final CompletableFuture<JsonObject> reply, final int reuse) {
+        Moves.flush(game);                           // a replay asks here too, so its log breaks at the same places
         final int id = reuse > 0 ? reuse : ++nextId;
         final JsonObject d = new JsonObject();
         d.addProperty("id", id);

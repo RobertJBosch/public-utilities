@@ -12,28 +12,24 @@ import com.google.common.eventbus.Subscribe;
 
 import forge.card.CardStateName;
 import forge.game.Game;
-import forge.game.ability.ApiType;
 import forge.game.card.Card;
 import forge.game.card.CardView;
 import forge.game.event.GameEvent;
 import forge.game.event.GameEventCardChangeZone;
 import forge.game.event.GameEventCardStatsChanged;
 import forge.game.event.GameEventDayTimeChanged;
-import forge.game.spellability.SpellAbility;
 import forge.game.zone.ZoneType;
 
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Lines in Forge's own game log for what Forge 2.0.16 doesn't log, written as its events fire:
- *  - day and night, transforms and melds (0.17.0; VisionSort's report #15: werewolves did transform, but nothing on the
+ * Lines in Forge's own game log for what Forge 2.0.16 doesn't log, written as its events fire: day and night, transforms
+ * and melds (0.17.0; VisionSort's report #15: werewolves did transform, but nothing on the
  *    table or in the log said so): "It becomes night.", "Hound Tamer transforms into Untamed Pup.", "Wolfkin Outcast
  *    enters transformed as Wedding Crasher.", "Bruna, the Fading Light and Gisela, the Broken Blade meld into Brisela,
- *    Voice of Nightmares.";
- *  - a card an effect puts onto the battlefield from a hand (report #17): "Cityscape Leveler was put onto the
- *    battlefield from Konstari's hand." Forge logs only moves from the battlefield.
- * What a player answered - a villainous choice, an "unless" payment - is ChoiceLog's: Forge fires no event for those.
+ *    Voice of Nightmares."
+ * Where cards go is Moves'. What a player answered - a villainous choice, an "unless" payment - is ChoiceLog's: Forge fires no event for those.
  *
  * The lines go into the {@code GameLog} itself, not into the messages, so every way a log reaches the app carries
  * them - live, resumed, walked back, watched, a Test game's log - and a replay writes them again, because the same
@@ -47,10 +43,6 @@ import java.util.Map;
  * transform. Forge's {@code CardView} has no transformed flag (it's commented out), so the {@code Card} is kept.
  * Only {@code isTransformed()} counts: a morph turned face up or a Clone copying something isn't a transform, and
  * Forge says a meld card isn't transformed ({@code isMeldable()}).
- *
- * From a hand straight to the battlefield is an effect's doing, or a land being played (a spell goes by the stack). A
- * land was put in when something is resolving - unless that's a Play effect (Word of Command), which has the player play
- * it: Forge logs that as played. A card that enters face down is never named: the name would give a hidden card away.
  */
 final class ExtraLog {
     private record Face(Card card, String name, boolean transformed) {}
@@ -114,10 +106,6 @@ final class ExtraLog {
         if (c == null) {
             return;
         }
-        if (z.from() != null && z.from().zoneType() == ZoneType.Hand && putIn(c)) {
-            log(ChoiceLog.start(ChoiceLog.named(c)) + " was put onto the battlefield from "
-                    + ChoiceLog.whose(game.getPlayer(z.from().player())) + " hand.", c);
-        }
         final Card other = c.getMeldedWith();
         if (other != null) {
             // MeldEffect turns its primary to the meld face and moves it in; the other stays in exile, under it. The
@@ -131,22 +119,6 @@ final class ExtraLog {
             log(c.getState(CardStateName.Original).getName() + " enters transformed as " + c.getName() + ".", c);
         }
         faces.put(c.getId(), new Face(c, c.getName(), c.isTransformed()));
-    }
-
-    /** Whether an effect put this card in from a hand, rather than its player playing it as a land. */
-    private boolean putIn(final Card c) {
-        if (c.isFaceDown() || !c.isLand()) {
-            return true;
-        }
-        if (!game.getStack().isResolving()) {
-            return false;
-        }
-        for (SpellAbility sa = game.getStack().getResolvingAbility(); sa != null; sa = sa.getSubAbility()) {
-            if (sa.getApi() == ApiType.Play || sa.getApi() == ApiType.PlayLandVariant) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /** The common path: one map lookup and one comparison. */

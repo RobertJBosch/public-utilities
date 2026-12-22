@@ -351,6 +351,7 @@ final class HumanGame {
         if (seat != null) {
             seat.endReplayQuietly();                    // a replay that reached the game's end
         }
+        Moves.flush(game);                               // a commander that died as the game ended
         flush();
         final GameOutcome outcome = game.getOutcome();
         final JsonObject m = new JsonObject();
@@ -526,7 +527,11 @@ final class HumanGame {
 
     /** An AI seat is about to decide (DecisionHook, on the game thread): show what happened, and that it's thinking. */
     private void aiDecides(final String seatName, final String decision) {
-        if (over || (seat == null && !watching) || (seat != null && seat.quiet())) {
+        if (over || (seat == null && !watching)) {
+            return;
+        }
+        Moves.flush(game);                              // (in a replay too: its log breaks at the same places)
+        if (seat != null && seat.quiet()) {
             return;
         }
         if (watching) {

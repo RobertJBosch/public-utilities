@@ -11,7 +11,9 @@ package visionsort.bridge;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.ClassTransform;
+import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeElement;
+import java.lang.classfile.CodeTransform;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -36,7 +38,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * every run (STEP is sized so they bind after about as much work as they did on real time). The cost: a slow PC
  * waits longer on a decision.
  *
- * Only forge/ai is rewritten: the bridge's own timeouts (a game's time limit, a stuck game) keep real time.
+ * Only forge/ai has its clock changed: the bridge's own timeouts (a game's time limit, a stuck game) keep real time.
+ *
+ * One more class is rewritten as it loads, for the log (0.19.0): GameAction, whose changeZone moves every card. It knows
+ * what moves it, and the event it fires doesn't say, so its first act is now a call to Moves.moving, which takes a note.
+ * Nothing in the method itself is changed.
  */
 public final class WorkClock {
     /**
@@ -51,6 +57,8 @@ public final class WorkClock {
     private static final long START = 1_000_000_000L;
     private static final AtomicLong NOW = new AtomicLong(START);
     private static final String OWNER = "java/lang/System";
+    /** The class whose changeZone moves every card, and tells Moves first (0.19.0). */
+    private static final String MOVER = "forge/game/GameAction";
     private static final ClassDesc SELF = ClassDesc.of(WorkClock.class.getName());
     private static volatile boolean installed;
     private static final AtomicLong REWRITTEN = new AtomicLong();
@@ -81,10 +89,13 @@ public final class WorkClock {
             @Override
             public byte[] transform(final ClassLoader loader, final String name, final Class<?> redefining,
                                     final ProtectionDomain domain, final byte[] bytes) {
-                if (name == null || !name.startsWith("forge/ai/")) {
+                if (name == null || !name.startsWith("forge/ai/") && !name.equals(MOVER)) {
                     return null;
                 }
                 try {
+                    if (name.equals(MOVER)) {
+                        return listening(bytes);
+                    }
                     return rewrite(bytes);
                 } catch (Throwable t) {
                     System.err.println("WorkClock: left " + name + " as it was: " + t);
@@ -123,6 +134,37 @@ public final class WorkClock {
                 && i.owner().asInternalName().equals(OWNER)
                 && (i.name().equalsString("nanoTime") || i.name().equalsString("currentTimeMillis"))
                 && i.typeSymbol().descriptorString().equals("()J");
+    }
+
+    /** GameAction with a call to Moves.moving(from, to, card, cause, params) at the start of changeZone. */
+    static byte[] listening(final byte[] bytes) {
+        final ClassFile cf = ClassFile.of();
+        final ClassModel model = cf.parse(bytes);
+        final MethodTypeDesc type = MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.of("forge.game.zone.Zone"),
+                ClassDesc.of("forge.game.zone.Zone"), ClassDesc.of("forge.game.card.Card"),
+                ClassDesc.of("forge.game.spellability.SpellAbility"), ConstantDescs.CD_Map);
+        final boolean[] found = new boolean[1];
+        final byte[] out = cf.transformClass(model, ClassTransform.transformingMethodBodies(
+                m -> m.methodName().equalsString("changeZone") && m.methodTypeSymbol().parameterCount() == 6,
+                new CodeTransform() {
+                    @Override
+                    public void atStart(final CodeBuilder code) {
+                        // (this, zoneFrom, zoneTo, c, position, cause, params)
+                        code.aload(1).aload(2).aload(3).aload(5).aload(6)
+                                .invokestatic(ClassDesc.of("visionsort.bridge.Moves"), "moving", type);
+                        found[0] = true;
+                    }
+
+                    @Override
+                    public void accept(final CodeBuilder code, final CodeElement e) {
+                        code.with(e);
+                    }
+                }));
+        if (!found[0]) {
+            System.err.println("VisionSort log: Forge's changeZone isn't as expected, so lines won't say what moved a card");
+            return null;
+        }
+        return out;
     }
 
     /** The class with every System clock call pointed here, or null when it has none. */

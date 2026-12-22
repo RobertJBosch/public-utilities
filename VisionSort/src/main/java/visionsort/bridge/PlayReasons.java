@@ -41,8 +41,11 @@ import forge.game.zone.Zone;
 import forge.game.zone.ZoneType;
 import forge.item.IPaperCard;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -67,7 +70,9 @@ import java.util.Set;
  * of its own (ExtraLog, ChoiceLog). By identity, so an undo that cuts the log short leaves nothing pointing at the wrong
  * line. Every other line about one card the viewer may see is a "card": its card, no reasons.
  *
- * A trigger has what set it off (TriggerCause).
+ * A trigger has what set it off (TriggerCause). A card that was moved has what moved it (Moves), and each play, trigger
+ * and copy a number, "n", that what it moved carries too: so a play can say what it did, and what was given up for it.
+ * A step's name and a card tapped for mana are marked ("step", "mana"): what the app's log can leave out.
  *
  * An empty code means no test explained it, and is sent as that: the app says the reason isn't known. Nothing here
  * guesses.
@@ -104,8 +109,17 @@ final class PlayReasons {
     private final HumanGame owner;
     private final Map<GameLogEntry, JsonObject> facts = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Set<String> complained = new HashSet<>();
+    /** How many of the last plays are kept to tell which one moved a card: far more than a stack ever holds. */
+    private static final int KEPT = 256;
+
+    private record Numbered(SpellAbility sa, int n) {}
+
     private Game game;
+    private Moves moves;
     private Note note;
+    private int plays;                                       // the number of the last play, trigger or copy
+    private final Deque<Numbered> recent = new ArrayDeque<>();
+    private final Map<Long, Integer> reserved = new HashMap<>();     // the number of one being paid for, by card and player
     private final CostChanges payments = new CostChanges(this::named);
 
     PlayReasons(final HumanGame owner) {
@@ -115,6 +129,7 @@ final class PlayReasons {
     void attach(final Game g) {
         game = g;
         current = this;
+        moves = Moves.attach(g, this);
         g.subscribeToEvents(this);
         g.getGameLog().addObserver((log, x) -> aboutACard());
     }
@@ -153,6 +168,7 @@ final class PlayReasons {
     /** That play is over, whether it went through or not. */
     void done() {
         note = null;
+        reserved.clear();
     }
 
     /** The card as it would be while played, as Spell.canPlayFromHost makes it: its adventure, its other face, face down. */
@@ -285,6 +301,13 @@ final class PlayReasons {
         final Player p = sa.getActivatingPlayer();
         final JsonObject o = about(kind, c);
         o.addProperty("seat", seat(p));
+        final Integer promised = reserved.remove(key(c, p));
+        final int n0 = promised == null ? ++plays : promised;
+        o.addProperty("n", n0);
+        recent.addLast(new Numbered(sa, n0));
+        if (recent.size() > KEPT) {
+            recent.removeFirst();
+        }
         final boolean seen = o.has("card");
         if (kind.equals("copy")) {
             return o;
@@ -597,11 +620,73 @@ final class PlayReasons {
         };
     }
 
+    // --- what moved a card (Moves) -------------------------------------------------------------------------------
+    /**
+     * The ability a card was moved by, or was given up to pay for: {"kind", "name", "card"?, "seat", "text"?, "cause"?,
+     * "n"?}. n is its line's, the play's number; one still being paid for has no line yet, so its number is kept for it.
+     */
+    JsonObject origin(final SpellAbility cause, final boolean paying) {
+        final SpellAbility root = cause.getRootAbility();
+        final Card c = root.getHostCard();
+        final String kind = root.isReplacementAbility() ? "replacement" : kind(root);
+        final JsonObject o = about(kind, c);
+        o.addProperty("name", named(c));                    // (public even when the card has gone to a hidden zone since)
+        o.addProperty("seat", seat(root.getActivatingPlayer()));
+        if (o.has("card") && (kind.equals("trigger") || kind.equals("activate"))) {
+            o.addProperty("text", words(kind.equals("trigger") ? root.getTrigger().toString() : root.toString()));
+        }
+        if (kind.equals("trigger")) {
+            final JsonObject set = TriggerCause.of(game, root, this::named, this::seat);
+            if (set != null) {
+                o.add("cause", set);
+            }
+        }
+        final int n = number(root, paying);
+        if (n > 0) {
+            o.addProperty("n", n);
+        }
+        return o;
+    }
+
+    private int number(final SpellAbility root, final boolean paying) {
+        for (final Numbered r : recent) {
+            if (r.sa() == root) {
+                return r.n();
+            }
+        }
+        if (!paying || root.isManaAbility() || root.isTrigger() || root.getActivatingPlayer() == null) {
+            return 0;
+        }
+        return reserved.computeIfAbsent(key(root.getHostCard(), root.getActivatingPlayer()), k -> ++plays);
+    }
+
+    private static long key(final Card c, final Player p) {
+        return ((long) c.getId() << 32) + (p == null ? -1 : p.getId());
+    }
+
+    /** The line just written is this one's (Moves). */
+    void newestIs(final JsonObject o) {
+        final GameLogEntry e = newest();
+        if (e != null) {
+            facts.put(e, o);
+        }
+    }
+
     // --- any other line about one card ---------------------------------------------------------------------------
     /** The log has a new line (or lost its last ones: an undo): if Forge says which card it's about, keep that. */
     private void aboutACard() {
         final GameLogEntry e = newest();
-        if (e != null && e.sourceCard() != null && !facts.containsKey(e)) {
+        if (e == null || facts.containsKey(e)) {
+            return;
+        }
+        final JsonObject move = moves.about(e);
+        if (move != null) {
+            facts.put(e, move);
+        } else if (e.type() == GameLogEntryType.PHASE || e.type() == GameLogEntryType.MANA) {
+            final JsonObject o = new JsonObject();           // what the log can leave out
+            o.addProperty("kind", e.type() == GameLogEntryType.PHASE ? "step" : "mana");
+            facts.put(e, o);
+        } else if (e.sourceCard() != null) {
             final Card c = game.findById(e.sourceCard().getId());
             looking("card", c, () -> card(e, c));
         }
@@ -629,7 +714,7 @@ final class PlayReasons {
     }
 
     /** The card a line is about: its number, name and printing if the viewer may see it, else no more than that. */
-    private JsonObject about(final String kind, final Card c) {
+    JsonObject about(final String kind, final Card c) {
         final JsonObject o = new JsonObject();
         o.addProperty("kind", kind);
         final Card real = source(c);
@@ -660,7 +745,7 @@ final class PlayReasons {
 
     /** A card that allowed something. An effect's is public (its effect sits in the command zone, by name), so where the
      *  card has gone since doesn't matter - only whether it's face down. */
-    private String named(final Card c) {
+    String named(final Card c) {
         final Card real = source(c);
         return real != c || sees(c) ? ViewState.nameOf(real, owner.viewer()) : ViewState.FACE_DOWN;
     }
@@ -673,7 +758,7 @@ final class PlayReasons {
         return HumanSeat.withoutIds(HumanSeat.clean(s));
     }
 
-    private void looking(final String kind, final Card c, final Runnable look) {
+    void looking(final String kind, final Card c, final Runnable look) {
         final int[] ids = GameIds.mark();
         try {
             if (kind.equals(BROKEN)) {

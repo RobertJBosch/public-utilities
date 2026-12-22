@@ -241,6 +241,18 @@ and talks to it over stdin / stdout.
   - A trigger has `"cause"`, what set it off (`TriggerCause`): `{"why", "card"?, "cards"?, "seat"?, "amount"?, "to"?,
     "to_seat"?, "step"?}`, `"why"` a code such as `"entered"`, `"died"`, `"attacked"`, `"cast"`, `"damage"` or `"step"`. A
     drawn card isn't named. A kind of trigger without a code has no `"cause"`.
+  - `Moves`: a line in the game's log for every card that changes zones, "Birthing Pod put Junji, the Midnight Sky onto
+    the battlefield from Konstari's library.", but for those another line tells: a spell cast or resolving, a land played, a
+    draw. (Forge logs only the battlefield to the graveyard or exile; those lines, its discards and its "milled" get the
+    facts too.) Cards moved together share a line; a card the viewer may not see is counted, not named. It replaces the
+    line of 0.18.0 for a card put onto the battlefield from a hand.
+  - That line's `"kind"` is `"move"`: the first card's fields as above, `"cards"` (all of them, when several), `"hidden"` (how
+    many more), `"from"`, `"from_seat"`, `"to"`, `"to_seat"` (-1: nobody's), `"how"` (`"sacrificed"`, `"destroyed"`, `"discarded"`,
+    `"hand_size"`, `"milled"`, `"countered"`, `"created"`, `"commander"`), `"paying"` (true: for a cost), `"via"` (the card that
+    sent it there instead), `"exiled_with"` (whose exile ended) and `"by"`, what moved it: `{"kind", "name", "card"?, "seat",
+    "text"?, "cause"?, "n"?}`, left out when the game doesn't say. `"n"` numbers each play, trigger and copy, on its own line
+    and here. `WorkClock`'s agent has `GameAction.changeZone` tell `Moves` the cause, which its event leaves out.
+  - `"kind"` `"step"` and `"mana"`: a step's name, a card tapped for mana. Nothing else is sent with them.
   - Two fixes for the seat VisionSort plays. Convoke, improvise and waterbend are asked as a `"choose"` with every card that
     could help (`"min"`: 0; `TapsForCost`), and a creature of several colors asks what it pays for when that matters; before,
     it was a `"confirm"` with only OK, and a saved game that answered that goes on as it did. Auto pays for an emerge cost
