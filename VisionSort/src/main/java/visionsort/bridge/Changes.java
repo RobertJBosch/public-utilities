@@ -87,6 +87,10 @@ public final class Changes {
             boolean restoring) {
     }
 
+    /** The player an ability gives a card to. */
+    private record Given(Player to, Source by) {
+    }
+
     /** What the cards of one line have in common; said: the facts that go with `what`. */
     private record Same(String what, SpellAbility cause, boolean paying, boolean entered, Card giver, JsonObject said) {
         boolean like(final Same o) {
@@ -137,6 +141,7 @@ public final class Changes {
     private final Map<Integer, List<Runnable>> waiting = new HashMap<>();      // a card that's moving -> what to tell once it's there
     private final List<SpellAbility> resolving = new ArrayList<>();            // by how deep it is, from 1
     private final Map<Integer, Deque<String>> copies = new HashMap<>();    // a card that's a copy -> of what, the last on top
+    private final Map<Integer, Given> given = new HashMap<>();             // a card an ability gave to a player, not there yet
     private Player roller;
     private SpellAbility strengthens;                // the pump being carried out, and how the board was before it
     private final Map<Card, Strength> before = new LinkedHashMap<>();
@@ -169,6 +174,18 @@ public final class Changes {
         final Changes c = of(card);
         if (c != null) {
             c.look(card, () -> c.control(card));
+        }
+    }
+
+    /**
+     * This player will control this card. An exchange only says so, and Forge moves the permanents to their new sides the
+     * next time it looks at the static abilities, when nothing tells what did it any more (seen: Confusion in the Ranks,
+     * in a saved game): so who said it is noted now.
+     */
+    public static void given(final Card card, final Player to) {
+        final Changes c = of(card);
+        if (c != null && to != null) {
+            c.look(card, () -> c.give(card, to));
         }
     }
 
@@ -218,6 +235,9 @@ public final class Changes {
     private void begin(final SpellAbility sa) {
         settle();
         final int depth = (int) (long) StackWalker.getInstance().walk(s -> s.filter(Changes::carriesOut).count());
+        if (depth == 1) {
+            given.clear();                           // an earlier ability's: Forge has looked since
+        }
         while (resolving.size() <= depth) {
             resolving.add(null);
         }
@@ -307,6 +327,13 @@ public final class Changes {
         });
     }
 
+    private void give(final Card c, final Player to) {
+        final Source s = source();
+        if (s.cause() != null) {                     // (a static ability says so again at every look: control() finds it)
+            given.put(c.getId(), new Given(to, s));
+        }
+    }
+
     private void control(final Card c) {
         final Zone z = game.getZoneOf(c);
         final Player was = z == null ? null : z.getPlayer();
@@ -314,7 +341,9 @@ public final class Changes {
         if (was == null || now == null || was == now || !z.is(ZoneType.Battlefield)) {
             return;
         }
-        final Source s = source();
+        final Given gave = given.remove(c.getId());
+        final Source here = source();
+        final Source s = here.cause() == null && gave != null && gave.to() == now ? gave.by() : here;
         final JsonObject said = new JsonObject();
         said.addProperty("seat", moves.seat(now));
         said.addProperty("from_seat", moves.seat(was));

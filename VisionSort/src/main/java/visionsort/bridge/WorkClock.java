@@ -156,6 +156,8 @@ public final class WorkClock {
             new Hook("forge/game/GameAction", "changeZone", 6, "visionsort.bridge.Moves", "moving",
                     takes("forge.game.zone.Zone", "forge.game.zone.Zone", CARD, ABILITY, "java.util.Map"), 1, 2, 3, 5, 6),
             new Hook("forge/game/GameAction", "controllerChangeZoneCorrection", 1, CHANGES, "controlled", takes(CARD), 1),
+            // (this, player, tstamp)
+            new Hook("forge/game/card/Card", "addTempController", 2, CHANGES, "given", takes(CARD, PLAYER), 0, 1),
             new Hook("forge/game/ability/AbilityUtils", "resolveApiAbility", 2, CHANGES, "resolving", takes(ABILITY, GAME), 0, 1),
             new Hook("forge/game/card/Card", "addCloneState", 2, CHANGES, "cloned",
                     takes(CARD, "forge.game.card.CardCloneStates"), 0, 1),
