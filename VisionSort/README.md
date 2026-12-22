@@ -230,9 +230,17 @@ and talks to it over stdin / stdout.
     `"sorcery_speed"` or `"loyalty"`, or `""` when none explains it; `"timing_from"`, the card that gave it; `"zone"` and
     `"zone_seat"`, where it was played from; `"by"` (`"command"`, `"self"`, `"permission"`, `"effect"` or a keyword's name)
     and `"by_card"`, what allowed that. A land has `"land"`: [this turn's how-manieth, how many are allowed (0: any number)].
-  - A cast has `"cost"` as printed, `"paid"`, `"x"`, and `"cost_why"`: a list of `{"why": "tax" / "alternative" /
-    "additional" / "free", "name", "amount", "times"}`. `"unexplained": true` when those don't account for the difference,
-    as with another card's reduction, convoke or delve: nothing is guessed.
+  - A cast, and an ability that costs mana, has `"cost"` as printed, `"paid"`, `"x"`, and `"cost_why"`: a list of `{"why",
+    "name", "amount"}`. What was chosen or owed: `"tax"` and `"additional"` (both with `"times"`), `"alternative"`, `"free"`.
+    What changed it: `"less"`, `"more"` or `"set"` (Trinisphere), with the ability's words, `"text"`, `"own"` (true: the
+    spell's own) and `"keyword"` (affinity, and `"name"` is who gives it). What paid in place of mana: `"tap"` (convoke,
+    improvise, waterbend) and `"sacrificed"` (emerge) with `"cards"`, and `"exile"` (delve). `"over"`: `"generic"` when the
+    discounts came to more than the generic mana there was, `"least"` when a discount's own limit stopped it.
+  - `"unexplained": true` when all of that together doesn't give what was paid (offering, assist, a Defiler's symbols): then
+    no change is named, and nothing is guessed. `CostChanges` follows each payment through the controller's own questions.
+  - A trigger has `"cause"`, what set it off (`TriggerCause`): `{"why", "card"?, "cards"?, "seat"?, "amount"?, "to"?,
+    "to_seat"?, "step"?}`, `"why"` a code such as `"entered"`, `"died"`, `"attacked"`, `"cast"`, `"damage"` or `"step"`. A
+    drawn card isn't named. A kind of trigger without a code has no `"cause"`.
   - The timing, the zone and what allowed it are read when the play is chosen, before anything of it happens
     (`playChosenSpellAbility`, for people and AIs alike), and the cost once it's on the stack (`PlayReasons`). It only
     looks: ids it uses up are given back, no random number is drawn, nothing is written to the game's log, and the

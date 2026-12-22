@@ -34,6 +34,7 @@ import forge.game.spellability.AlternativeCost;
 import forge.game.spellability.OptionalCost;
 import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityStackInstance;
+import forge.game.staticability.StaticAbility;
 import forge.game.staticability.StaticAbilityCastWithFlash;
 import forge.game.staticability.StaticAbilityMode;
 import forge.game.zone.Zone;
@@ -56,7 +57,8 @@ import java.util.Set;
  *  1. when a play is chosen ({@link #chosen}: HumanController and DecisionHook, around playChosenSpellAbility), its
  *     timing, the zone and what allowed it there. The event comes too late for that: the spell is on the stack by then,
  *     so "could a sorcery be cast?" is always no;
- *  2. on GameEventSpellAbilityCast / GameEventLandPlayed, what was paid, known only then. The note is matched by card and
+ *  2. as it's paid for, what changed the cost ({@link CostChanges});
+ *  3. on GameEventSpellAbilityCast / GameEventLandPlayed, what was paid, known only then. The note is matched by card and
  *     player, not by object: Forge may play a copy of the chosen ability (one with its kicker paid). A cast with no note
  *     is an effect's, a trigger's or a copy, each told by Forge's own flags.
  *
@@ -64,6 +66,8 @@ import java.util.Set;
  * event's line is already the newest entry; its type and card are checked all the same, because the bridge writes lines
  * of its own (ExtraLog, ChoiceLog). By identity, so an undo that cuts the log short leaves nothing pointing at the wrong
  * line. Every other line about one card the viewer may see is a "card": its card, no reasons.
+ *
+ * A trigger has what set it off (TriggerCause).
  *
  * An empty code means no test explained it, and is sent as that: the app says the reason isn't known. Nothing here
  * guesses.
@@ -102,6 +106,7 @@ final class PlayReasons {
     private final Set<String> complained = new HashSet<>();
     private Game game;
     private Note note;
+    private final CostChanges payments = new CostChanges(this::named);
 
     PlayReasons(final HumanGame owner) {
         this.owner = owner;
@@ -288,6 +293,10 @@ final class PlayReasons {
             o.addProperty("text", words(kind.equals("trigger") ? sa.getTrigger().toString() : sa.toString()));
         }
         if (kind.equals("trigger")) {
+            final JsonObject cause = TriggerCause.of(game, sa, this::named, this::seat);
+            if (cause != null) {
+                o.add("cause", cause);
+            }
             return o;
         }
         final Note n = noteFor(c, p, sa);
@@ -310,6 +319,8 @@ final class PlayReasons {
         allowedBy(o, t, zone, n != null ? n.zoneSeat() : seat(from == null ? null : from.getPlayer()), a);
         if (kind.equals("cast")) {
             costs(o, sa, c, p, seen, by);
+        } else {
+            abilityCosts(o, sa, seen);
         }
         return o;
     }
@@ -358,9 +369,8 @@ final class PlayReasons {
 
     // --- what was paid -------------------------------------------------------------------------------------------
     /**
-     * The printed cost, the mana paid, and each reason Forge keeps for a difference: an alternative cost, optional costs,
-     * the commander tax, or no mana cost at all. "unexplained" when the mana still doesn't add up: another card changed
-     * the cost (Goblin Electromancer), or something of the card's own that isn't looked for here (convoke, delve).
+     * The printed cost, the mana paid, and each reason for a difference: an alternative cost, optional costs, the
+     * commander tax or no mana cost at all, which Forge keeps, and what changed the cost as it was paid (paid()).
      */
     private void costs(final JsonObject o, final SpellAbility sa, final Card c, final Player p, final boolean seen,
             final SpellAbility by) {
@@ -420,15 +430,47 @@ final class PlayReasons {
                 why.add(r);
             }
         }
-        final Integer x = sa.getXManaCostPaid();
-        final int generic = asked.getGenericCost() + (x == null ? 0 : x * asked.countX()) + tax;
-        final List<Mana> mana = new ArrayList<>(sa.getPayingMana());
-        final int expected = asked.getCMC() + (x == null ? 0 : x * asked.countX()) + tax;
-        final int life = expected - mana.size();             // Phyrexian symbols paid with life are the cost paid as printed
-        final boolean adds = life == 0 || life > 0 && life <= asked.getPhyrexianCount() && sa.getSpendPhyrexianMana() == 2 * life
-                && !cost.hasSpecificCostType(CostPayLife.class);
         o.addProperty("cost", !seen || printed == null ? "" : printed.toString());
-        o.addProperty("paid", adds ? symbols(generic, shards(asked)) : covered(asked, mana));
+        paid(o, sa, asked, tax, known, why);
+    }
+
+    /** What an activated ability's mana cost was, as the ability says it, and what was paid: nothing of one without mana. */
+    private void abilityCosts(final JsonObject o, final SpellAbility sa, final boolean seen) {
+        final Cost cost = sa.getPayCosts();
+        final ManaCost asked = cost == null || cost.getTotalMana().isNoCost() ? ManaCost.ZERO : cost.getTotalMana();
+        if (asked.getCMC() > 0 || asked.countX() > 0) {
+            o.addProperty("cost", seen ? asked.toString() : "");
+            paid(o, sa, asked, 0, true, new JsonArray());
+        }
+    }
+
+    /**
+     * The mana paid, and what changed the cost, if that leads from the cost asked to it. The changes are Forge's own
+     * (CostChanges); when they don't add up, or the cost asked has no reason, none is sent and it's "unexplained".
+     */
+    private void paid(final JsonObject o, final SpellAbility sa, final ManaCost asked, final int tax, final boolean known,
+            final JsonArray why) {
+        final CostChanges.Changes[] found = {null};
+        looking("payment", sa.getHostCard(), () -> found[0] = payments.of(sa));
+        final CostChanges.Changes c = found[0];
+        final Integer x = sa.getXManaCostPaid();
+        final List<Mana> mana = new ArrayList<>(sa.getPayingMana());
+        final int generic = asked.getGenericCost() + (x == null ? 0 : x * asked.countX()) + tax;
+        final int expected = asked.getCMC() + (x == null ? 0 : x * asked.countX()) + tax;
+        boolean adds = true;
+        if (known && c != null && !c.why.isEmpty() && c.asked.getCMC() == asked.getCMC() + tax + c.more()
+                && covers(c.left().getConvertedManaCost(), sa, asked, mana)) {
+            why.addAll(c.why);
+            final List<ManaCostShard> shards = c.left().getUnpaidShards();
+            shards.removeIf(s -> s == ManaCostShard.GENERIC);
+            o.addProperty("paid", symbols(c.left().getGenericManaAmount(), shards));
+            if (!c.over().isEmpty()) {
+                o.addProperty("over", c.over());
+            }
+        } else {
+            adds = covers(expected, sa, asked, mana);
+            o.addProperty("paid", adds ? symbols(generic, shards(asked)) : covered(asked, mana));
+        }
         if (x != null && asked.countX() > 0) {
             o.addProperty("x", x);
         }
@@ -436,6 +478,34 @@ final class PlayReasons {
         if (!adds || !known) {
             o.addProperty("unexplained", true);
         }
+    }
+
+    /** Does this much mana pay a cost of that size? Phyrexian symbols paid with life are the cost paid as printed. */
+    private static boolean covers(final int cost, final SpellAbility sa, final ManaCost asked, final List<Mana> mana) {
+        final int life = cost - mana.size();
+        return life == 0 || life > 0 && life <= asked.getPhyrexianCount() && sa.getSpendPhyrexianMana() == 2 * life
+                && !sa.getPayCosts().hasSpecificCostType(CostPayLife.class);
+    }
+
+    // a payment, as the player's controller makes it (HumanController, DecisionHook): CostChanges follows it
+    void pays(final ManaCost asked, final SpellAbility sa) {
+        looking("payment", sa.getHostCard(), () -> payments.start(asked, sa));
+    }
+
+    void paid(final boolean went) {
+        payments.end(went);
+    }
+
+    void discount(final int possible, final StaticAbility st) {
+        looking("payment", st.getHostCard(), () -> payments.cut(possible, st));
+    }
+
+    void delved(final int cards) {
+        payments.delved(cards);
+    }
+
+    void tapped(final Map<Card, ManaCostShard> cards, final boolean artifacts, final boolean creatures) {
+        payments.tapped(cards, artifacts, creatures);
     }
 
     /** Does the effect that has it cast name a cost of its own (Amped Raptor's energy)? Its Play step may be a later one. */
@@ -448,7 +518,7 @@ final class PlayReasons {
         return false;
     }
 
-    private static JsonObject reason(final String why, final String name, final String amount) {
+    static JsonObject reason(final String why, final String name, final String amount) {
         final JsonObject r = new JsonObject();
         r.addProperty("why", why);
         r.addProperty("name", name);
@@ -599,7 +669,7 @@ final class PlayReasons {
         return p == null ? -1 : ViewState.seatOf(game.getRegisteredPlayers(), p);
     }
 
-    private static String words(final String s) {
+    static String words(final String s) {
         return HumanSeat.withoutIds(HumanSeat.clean(s));
     }
 

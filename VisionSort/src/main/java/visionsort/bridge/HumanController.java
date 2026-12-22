@@ -12,13 +12,19 @@ import java.util.List;
 import java.util.Map;
 
 import forge.LobbyPlayer;
+import forge.card.mana.ManaCost;
+import forge.card.mana.ManaCostShard;
 import forge.game.Game;
 import forge.game.ability.ApiType;
 import forge.game.card.Card;
 import forge.game.card.CardCollection;
+import forge.game.card.CardCollectionView;
 import forge.game.cost.Cost;
+import forge.game.cost.CostPartMana;
+import forge.game.mana.ManaConversionMatrix;
 import forge.game.player.Player;
 import forge.game.spellability.SpellAbility;
+import forge.game.staticability.StaticAbility;
 import forge.game.zone.ZoneType;
 import forge.player.LobbyPlayerHuman;
 import forge.player.PlayerControllerHuman;
@@ -77,6 +83,49 @@ final class HumanController extends PlayerControllerHuman {
         } finally {
             owner.reasons().done();
         }
+    }
+
+    // your payments, for why a cost wasn't the printed one (CostChanges), as DecisionHook does for an AI's: Forge decides
+    // and asks as it always does
+    @Override
+    public boolean payManaCost(final ManaCost toPay, final CostPartMana part, final SpellAbility sa, final String prompt,
+            final ManaConversionMatrix matrix, final boolean effect) {
+        if (effect) {
+            return super.payManaCost(toPay, part, sa, prompt, matrix, true);
+        }
+        owner.reasons().pays(toPay, sa);
+        boolean went = false;
+        try {
+            went = super.payManaCost(toPay, part, sa, prompt, matrix, false);
+            return went;
+        } finally {
+            owner.reasons().paid(went);
+        }
+    }
+
+    @Override
+    public StaticAbility chooseSingleStaticAbility(final List<StaticAbility> possible) {
+        final StaticAbility next = super.chooseSingleStaticAbility(possible);
+        owner.reasons().discount(possible.size(), next);
+        return next;
+    }
+
+    @Override
+    public CardCollectionView chooseCardsToDelve(final int generic, final CardCollection grave) {
+        final CardCollectionView cards = super.chooseCardsToDelve(generic, grave);
+        owner.reasons().delved(cards.size());
+        return cards;
+    }
+
+    @Override
+    public Map<Card, ManaCostShard> chooseCardsForConvokeOrImprovise(final SpellAbility sa, final ManaCost cost,
+            final CardCollectionView untapped, final boolean artifacts, final boolean creatures, final Integer most) {
+        final Map<Card, ManaCostShard> cards = super.chooseCardsForConvokeOrImprovise(sa, cost, untapped, artifacts,
+                creatures, most);
+        if (cards != null) {                                 // (null: you cancelled)
+            owner.reasons().tapped(cards, artifacts, creatures);
+        }
+        return cards;
     }
 
     @Override

@@ -46,7 +46,8 @@ import forge.game.spellability.SpellAbility;
  *  - ends a play game that was asked to stop, at the decision where it should end (StopRequest);
  *  - writes what it chose in a villainous choice, and whether it paid an "unless", into the game's log (ChoiceLog):
  *    the answer as the policy leaves it, and only real ones (a look-ahead copy never gets that far);
- *  - says when the seat plays what it chose, so why it was allowed can be read before it happens (PlayReasons).
+ *  - says when the seat plays what it chose, so why it was allowed can be read before it happens, and what it's asked
+ *    while it pays for it, so what changed the cost can be told (PlayReasons).
  */
 public final class DecisionHook {
     private final String seat;
@@ -173,10 +174,16 @@ public final class DecisionHook {
         if (plays) {
             reasons.chosen((SpellAbility) args[0]);
         }
+        final boolean pays = real && reasons != null && decision.equals("payManaCost") && !(Boolean) args[5];
+        if (pays) {
+            reasons.pays((forge.card.mana.ManaCost) args[0], (SpellAbility) args[2]);
+        }
+        boolean went = false;
         depth++;
         final Object aiChoice;
         try {
             aiChoice = forge.get();
+            went = pays && (Boolean) aiChoice;
         } catch (RuntimeException | Error e) {
             if (keepLog) {
                 entry.addProperty("interrupted", e.getClass().getSimpleName());   // a stop, or a Forge failure
@@ -184,6 +191,9 @@ public final class DecisionHook {
             throw e;
         } finally {
             depth--;
+            if (pays) {
+                reasons.paid(went);
+            }
             if (plays) {
                 reasons.done();
             }
@@ -219,6 +229,9 @@ public final class DecisionHook {
         } else if (real && decision.equals("chooseSpellAbilitiesForEffect")) {
             ChoiceLog.chose(ai, (SpellAbility) args[1], (List<?>) chosen);
         }
+        if (real && reasons != null) {
+            changesCost(decision, args, chosen);
+        }
         // "changed" counts the policy's changes (Novice's mistakes); naming the first seat is setup, not a mistake
         counts.count(seat, decision, changedBy != null && !changedBy.equals("first_seat"));
 
@@ -235,6 +248,19 @@ public final class DecisionHook {
             facts.passed(ai);           // a pass: in its own main phase 2, the end of what it chose to do
         }
         return chosen;
+    }
+
+    /** What Forge asks while a cost is worked out, for why it wasn't the printed one (CostChanges). */
+    @SuppressWarnings("unchecked")
+    private void changesCost(final String decision, final Object[] args, final Object chosen) {
+        switch (decision) {
+            case "chooseSingleStaticAbility" -> reasons.discount(((List<?>) args[0]).size(),
+                    (forge.game.staticability.StaticAbility) chosen);
+            case "chooseCardsToDelve" -> reasons.delved(((java.util.Collection<?>) chosen).size());
+            case "chooseCardsForConvokeOrImprovise" -> reasons.tapped(
+                    (java.util.Map<Card, forge.card.mana.ManaCostShard>) chosen, (Boolean) args[3], (Boolean) args[4]);
+            default -> { }
+        }
     }
 
     /** Void decisions (attackers, blockers) record their effect: the combat after them. */
