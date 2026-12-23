@@ -45,7 +45,7 @@ import com.google.gson.JsonParser;
  * is running": Forge plays one game at a time. A stop for a game that isn't running is the normal
  * race of Stop pressed as a game ends (its result is already on its way): logged and ignored.
  *
- * On start-up, before any request: {"type":"ready","contract":1,"forge":"2.0.16","bridge":"0.20.0","startup_ms":...,
+ * On start-up, before any request: {"type":"ready","contract":1,"forge":"2.0.16","bridge":"0.21.0","startup_ms":...,
  * "repeatable":true} - "contract" is CONTRACT, which VisionSort compares with its own; "bridge" is this jar's own version (its manifest; missing when run from classes), so a
  * save names the bridge that played it even when the jar isn't the one VisionSort pins.
  * A request that fails gets {"type":"error","message":...}; the bridge keeps serving. A reply with

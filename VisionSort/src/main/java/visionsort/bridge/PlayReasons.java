@@ -21,9 +21,12 @@ import forge.game.ability.ApiType;
 import forge.game.card.Card;
 import forge.game.card.CardCopyService;
 import forge.game.card.CardPlayOption;
+import forge.game.combat.Combat;
 import forge.game.cost.Cost;
 import forge.game.cost.CostPayLife;
 import forge.game.event.GameEvent;
+import forge.game.event.GameEventAttackersDeclared;
+import forge.game.event.GameEventBlockersDeclared;
 import forge.game.event.GameEventLandPlayed;
 import forge.game.event.GameEventSpellAbilityCast;
 import forge.game.keyword.Keyword;
@@ -75,6 +78,8 @@ import java.util.Set;
  * and copy a number, "n", that what it moved carries too: so a play can say what it did, and what was given up for it.
  * A step's name and a card tapped for mana are marked ("step", "mana"): what the app's log can leave out.
  *
+ * An attack or a player's blocks is one line with facts for each creature (CombatReasons), noted as they're chosen too.
+ *
  * An empty code means no test explained it, and is sent as that: the app says the reason isn't known. Nothing here
  * guesses.
  *
@@ -86,8 +91,9 @@ import java.util.Set;
 final class PlayReasons {
     /** The game running now: ChoiceLog's lines are written by static methods. One game runs at a time. */
     private static volatile PlayReasons current;
-    /** For the real-Forge tests only: the kind of play whose facts throw ("cast"), to see that the game doesn't mind. */
-    private static final String BROKEN = System.getProperty("visionsort.why.fail", "");
+    /** For the real-Forge tests only: the kinds of play whose facts throw ("cast,attack"), to see that the game doesn't
+     *  mind. */
+    private static final Set<String> BROKEN = Set.of(System.getProperty("visionsort.why.fail", "").split(","));
 
     /** The alternative costs that let a card be cast from where it is, so they're the permission as well as the cost. */
     private static final Set<AlternativeCost> FROM_ELSEWHERE = Set.of(AlternativeCost.BeamMeUp, AlternativeCost.Disturb,
@@ -122,6 +128,7 @@ final class PlayReasons {
     private final Deque<Numbered> recent = new ArrayDeque<>();
     private final Map<Long, Integer> reserved = new HashMap<>();     // the number of one being paid for, by card and player
     private final CostChanges payments = new CostChanges(this::named);
+    private final CombatReasons combats = new CombatReasons(this);
 
     PlayReasons(final HumanGame owner) {
         this.owner = owner;
@@ -170,6 +177,15 @@ final class PlayReasons {
     void done() {
         note = null;
         reserved.clear();
+    }
+
+    /** This player just chose their attackers, and nothing is tapped or paid yet (CombatReasons). */
+    void attack(final Player p, final Combat combat) {
+        combats.attack(p, combat);
+    }
+
+    void block(final Player p, final Combat combat) {
+        combats.block(p, combat);
     }
 
     /** The card as it would be while played, as Spell.canPlayFromHost makes it: its adventure, its other face, face down. */
@@ -289,6 +305,23 @@ final class PlayReasons {
             }
             final Card c = game.findById(land.land().getId());
             looking("land", c, () -> facts.put(e, land(c, game.getPlayer(land.player()))));
+        } else if (event instanceof GameEventAttackersDeclared a) {
+            final JsonObject o = combats.attacked(game.getPlayer(a.player()), game.getCombat());
+            if (o != null) {                                 // (Forge writes no line about nobody attacking)
+                declared(o);
+            }
+        } else if (event instanceof GameEventBlockersDeclared b) {
+            final JsonObject o = combats.blocked(game.getPlayer(b.defendingPlayer()), game.getCombat());
+            if (o != null) {
+                declared(o);
+            }
+        }
+    }
+
+    private void declared(final JsonObject o) {
+        final GameLogEntry e = newest();
+        if (e != null && e.type() == GameLogEntryType.COMBAT) {
+            facts.put(e, o);
         }
     }
 
@@ -729,6 +762,10 @@ final class PlayReasons {
     JsonObject about(final String kind, final Card c) {
         final JsonObject o = new JsonObject();
         o.addProperty("kind", kind);
+        return describe(o, c);
+    }
+
+    JsonObject describe(final JsonObject o, final Card c) {
         final Card real = source(c);
         if (!sees(real)) {
             o.addProperty("name", ViewState.FACE_DOWN);
@@ -746,7 +783,7 @@ final class PlayReasons {
     }
 
     /** The card behind an effect Forge keeps as a card of its own ("Gonti, Lord of Luxury's Effect", an emblem). */
-    private static Card source(final Card c) {
+    static Card source(final Card c) {
         return c.isImmutable() && c.getEffectSource() != null ? c.getEffectSource() : c;
     }
 
@@ -762,7 +799,12 @@ final class PlayReasons {
         return real != c || sees(c) ? ViewState.nameOf(real, owner.viewer()) : ViewState.FACE_DOWN;
     }
 
-    private int seat(final Player p) {
+    /** Who the facts are for: the player at the table, or the seat a watched game is seen from. */
+    Player viewer() {
+        return owner.viewer();
+    }
+
+    int seat(final Player p) {
         return p == null ? -1 : ViewState.seatOf(game.getRegisteredPlayers(), p);
     }
 
@@ -773,7 +815,7 @@ final class PlayReasons {
     void looking(final String kind, final Card c, final Runnable look) {
         final int[] ids = GameIds.mark();
         try {
-            if (kind.equals(BROKEN)) {
+            if (BROKEN.contains(kind)) {
                 throw new IllegalStateException("asked to fail");
             }
             look.run();

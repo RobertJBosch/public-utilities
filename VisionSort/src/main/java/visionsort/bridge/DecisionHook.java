@@ -47,7 +47,8 @@ import forge.game.spellability.SpellAbility;
  *  - writes what it chose in a villainous choice, and whether it paid an "unless", into the game's log (ChoiceLog):
  *    the answer as the policy leaves it, and only real ones (a look-ahead copy never gets that far);
  *  - says when the seat plays what it chose, so why it was allowed can be read before it happens, and what it's asked
- *    while it pays for it, so what changed the cost can be told (PlayReasons).
+ *    while it pays for it, so what changed the cost can be told; and the creatures it attacks or blocks with, as the
+ *    policy leaves them, before they're tapped (PlayReasons).
  */
 public final class DecisionHook {
     private final String seat;
@@ -231,6 +232,13 @@ public final class DecisionHook {
         }
         if (real && reasons != null) {
             changesCost(decision, args, chosen);
+        }
+        if (top && reasons != null) {
+            if (decision.equals("declareAttackers")) {
+                reasons.attack((Player) args[0], (forge.game.combat.Combat) args[1]);
+            } else if (decision.equals("declareBlockers")) {
+                reasons.block((Player) args[0], (forge.game.combat.Combat) args[1]);
+            }
         }
         // "changed" counts the policy's changes (Novice's mistakes); naming the first seat is setup, not a mistake
         counts.count(seat, decision, changedBy != null && !changedBy.equals("first_seat"));
