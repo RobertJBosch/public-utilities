@@ -108,13 +108,23 @@ final class ViewState {
      */
     static boolean sees(final Card c, final Player viewer, final boolean showHands) {
         final Zone in = c.getZone();              // (not isInZone: that's where it was last known to be)
-        if (in != null && in.is(ZoneType.Hand) && c.getOwner().getId() != viewer.getId() && !showHands) {
+        if (in != null && in.is(ZoneType.Hand) && c.getOwner().getId() != viewer.getId() && !showHands
+                && !shownInHand(c, viewer)) {
             return false;
         }
         if (in != null && in.is(ZoneType.Library) && !c.getView().canBeShownTo(viewer.getView()) && !mayPlayThere(c, viewer)) {
             return false;
         }
         return seesFace(c, viewer);
+    }
+
+    /**
+     * Whether something shows the viewer this card in another player's hand (Telepathy, Revelation, a hand looked at
+     * while an effect asks about it): Forge's own rule, as for libraries. Only while Forge's view has the card in the
+     * hand too: it can lag (seesFace), and where a card was a moment ago anyone may have seen it.
+     */
+    private static boolean shownInHand(final Card c, final Player viewer) {
+        return c.getView().getZone() == ZoneType.Hand && c.getView().canBeShownTo(viewer.getView());
     }
 
     /**

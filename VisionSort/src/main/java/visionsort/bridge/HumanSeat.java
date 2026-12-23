@@ -69,6 +69,7 @@ import forge.gamemodes.match.input.InputLondonMulligan;
 import forge.gamemodes.match.input.InputPassPriority;
 import forge.gamemodes.match.input.InputPayMana;
 import forge.gamemodes.match.input.InputSelectTargets;
+import forge.gamemodes.match.input.InputSynchronized;
 import forge.item.PaperCard;
 import forge.localinstance.properties.ForgeConstants;
 import forge.localinstance.properties.ForgePreferences.FPref;
@@ -179,6 +180,7 @@ final class HumanSeat {
     private int nextId;
     private volatile Pending pending;
     private volatile boolean aborted;
+    private volatile boolean conceded;        // you're out, and the others play on: nothing is asked any more
     // event-thread state
     private Input shown;                  // the input the last decision was about
     private TapsForCost tapping;          // your cards are being taken to help pay: a color asked meanwhile is for one of them
@@ -454,6 +456,48 @@ final class HumanSeat {
         }
     }
 
+    /**
+     * Out of a game that goes on without you (three or more players left). Forge's own concede() releases what it's
+     * asking you only when the game is over, so a four-player table waited for good on the priority you conceded with.
+     *
+     * Only the loss itself is noted here: Forge takes you out at its next check of state-based actions, on the game's own
+     * thread. Taking your cards out from this one would change the board under an AI that's thinking.
+     */
+    void concede() {
+        System.err.println("VisionSort concede: out of a game the others play on");
+        me.concede();
+        conceded = true;
+        abort();                                      // a dialog takes Forge's default
+        SwingUtilities.invokeLater(this::giveUp);
+    }
+
+    /** On the event thread: whatever Forge is asking you now is given up, as is anything it asks until it has taken you
+     *  out. Ended the input's own way: a choice of targets that's only released counts as made, and is asked again. */
+    private void giveUp() {
+        final Input in = top();
+        if (game.isGameOver() || !(in instanceof InputSynchronized waits) || finished(in) || busy(in)) {
+            return;                                   // (busy: the payment under way shows its prompt when it's done)
+        }
+        if (in instanceof InputAttack || in instanceof InputBlock) {
+            // Forge declares again until the declaration is legal: a creature of yours that has to attack would ask for
+            // good, so you leave now. The game's thread is waiting on this very input. Forge keeps what has to attack
+            // from the combat's start: counted again, or it goes on asking for creatures that are gone.
+            game.getAction().checkGameOverCondition();
+            if (in instanceof InputAttack && game.getCombat() != null) {
+                game.getCombat().initConstraints();
+            }
+        }
+        if (in instanceof InputConfirmMulligan) {
+            in.selectButtonOK();                      // keep: a mulligan would ask about the next hand
+        } else if (!(in instanceof InputPassPriority || in instanceof InputAttack || in instanceof InputBlock
+                || in instanceof InputPayMana)) {
+            in.selectButtonCancel();
+        }
+        if (!finished(in)) {
+            waits.stop();
+        }
+    }
+
     // --- decisions out ------------------------------------------------------------------------------------
     private synchronized int send(final String kind, final String text, final JsonObject fields, final Input input,
             final List<Object> options, final CompletableFuture<JsonObject> reply, final int reuse) {
@@ -639,6 +683,10 @@ final class HumanSeat {
                 Thread.currentThread().interrupt();
             }
         }
+        if (conceded) {
+            giveUp();
+            return;
+        }
         final Input in = top();
         if (in == null || in != shows || in instanceof InputLockUI || finished(in) || in == shown || aborted) {
             return;
@@ -713,7 +761,7 @@ final class HumanSeat {
     }
 
     private void apply(final Pending p, final JsonObject a) {
-        if (pending != p || p.input() != top() || finished(p.input())) {
+        if (conceded || pending != p || p.input() != top() || finished(p.input())) {
             return;
         }
         applying = true;

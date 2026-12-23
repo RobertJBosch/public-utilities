@@ -366,6 +366,18 @@ and talks to it over stdin / stdout.
     - The attack decision's words name no card you can't see (Kardur turned face down), and leave out a requirement that
       only the creature's own controller would meet.
     - `-Dvisionsort.why.fail` takes several kinds: `cast,attack,block`.
+  - Conceding with three or more players left lets the others play on. Forge releases what it was asking you only when the
+    game is over, so the game waited for good. Now what you're asked is given up, and Forge takes you out at its next
+    check of state-based actions; `ended` says "Konstari won (you were out: you conceded)". With two players left nothing
+    changes: that's the game.
+  - Another player's hand shows the cards something lets you look at (Telepathy, Revelation), by Forge's own rule, as
+    libraries do. They were `"hidden"` unless the practice option showed the hand.
+  - `play` waits for a game just left to stop, as `watch` and `play_human` do. A Test run started while an AI was still
+    thinking in the game just left had its games refused until it was done.
+  - A watched game that Forge won't stop at its time limit ends `"failed"` with `"restart_required"` 10 seconds later, and the
+    process exits. Until now it said nothing, and every game after it was refused.
+  - The log says a land or an artifact that got a keyword got it ("Heroic Intervention gave Forest hexproof and
+    indestructible"), not that it was made "a noncreature permanent".
   - Seeds and checksums are unchanged.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
@@ -416,6 +428,11 @@ Run it after a build that changed it; it takes a second and says what's wrong, i
 ```
 java -cp "target/classes;target/test-classes;<forge>/forge-gui-desktop-2.0.16-jar-with-dependencies.jar" visionsort.bridge.ReplayMatchCheck
 ```
+
+`GameCheck` plays real games over the protocol: conceding at a table of four, a hand a card reveals, games that are slow to
+stop or never do. Run it from Forge's folder with the command under "Running", with `<path>/target/test-classes` added to
+`-cp` and `visionsort.bridge.GameCheck <a folder for its decks>` in place of `visionsort.bridge.Main`. It takes under a
+minute. `GameCheck <folder> limit` is right when the process ends with 3.
 
 ## Running
 

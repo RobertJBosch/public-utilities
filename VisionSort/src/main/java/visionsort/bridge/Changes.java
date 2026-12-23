@@ -584,11 +584,11 @@ public final class Changes {
                 continue;
             }
             final JsonObject said = new JsonObject();
-            if (was.creature() && now.creature()) {
+            if (was.creature() == now.creature()) {                       // (a land that got hexproof is no creature after, either)
                 said.addProperty("change", now.size().equals(was.size()) ? "" : signed(now.power() - was.power()) + "/"
                         + signed(now.toughness() - was.toughness()));
             } else {
-                said.addProperty("size", now.size());                     // a land that's a creature now
+                said.addProperty("size", now.size());                     // a land that's a creature now, or one that's a land again
             }
             said.add("gained", gained);
             said.add("lost", lost);

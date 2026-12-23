@@ -91,7 +91,8 @@ import forge.util.MyRandom;
  * state (the decision carries it). Forge's game events aren't sent: nothing read them.
  * "update" and "resumed" carry "why" beside "log" (0.19.0): the facts of each line about a play or a card (PlayReasons).
  *
- * A watched game has the game time limit ("timeout_s", default 900): it ends as a draw after it.
+ * A watched game has the game time limit ("timeout_s", default 900): it ends as a draw after it. One that won't stop
+ * then ends "failed", with "restart_required": the process exits, as after a play game that won't.
  */
 final class HumanGame {
     private static final AtomicLong GAMES = new AtomicLong();
@@ -99,6 +100,8 @@ final class HumanGame {
     private static final int NO_AI_TIMER_S = 7 * 24 * 3600;
     /** A watched game's time limit when the request gives none (PlayCommand's 4-seat default). */
     private static final int WATCH_TIMEOUT_S = 900;
+    /** How long a watched game gets to stop at its time limit (PlayCommand's grace). */
+    private static final long STOP_GRACE_MS = 10_000;
 
     private final String id = "h" + GAMES.incrementAndGet();
     private final Consumer<JsonObject> out;
@@ -124,6 +127,7 @@ final class HumanGame {
     private Thread thread;
     private volatile boolean over;
     private volatile boolean abandoned;
+    private volatile boolean left;                // by its viewer or player ("end"): nobody to tell how it ends
     private JsonObject practice;
 
     private HumanGame(final Consumer<JsonObject> out) {
@@ -311,15 +315,35 @@ final class HumanGame {
                 } catch (InterruptedException e) {
                     return;
                 }
-                if (game.isAlive() && !over) {          // an AI stuck in a loop: a draw, as in PlayCommand
-                    timedOut = true;
-                    end();
-                    game.interrupt();
+                if (!game.isAlive() || over || left) {  // (left: the next request waits for it, Protocol)
+                    return;
+                }
+                timedOut = true;                        // an AI stuck in a loop: a draw, as in PlayCommand
+                end();
+                game.interrupt();
+                try {
+                    game.join(STOP_GRACE_MS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (game.isAlive() && !over && !left) {
+                    wontStop();
                 }
             }, "VisionSort watch limit " + id);
             limit.setDaemon(true);
             limit.start();
         }
+    }
+
+    /** Forge ignores the interrupt: every game after this one would be refused, so the process ends (VisionSort starts a
+     *  new one for the next game). */
+    private void wontStop() {
+        System.err.println("VisionSort watch: game " + id + " didn't stop at its time limit (" + timeoutS + " s): Forge has to restart");
+        final JsonObject m = new JsonObject();
+        m.addProperty("error", "The game ran out of time and wouldn't stop: Forge has to restart");
+        m.addProperty("restart_required", true);
+        send("failed", m);
+        Runtime.getRuntime().halt(3);
     }
 
     private void run() {
@@ -454,13 +478,26 @@ final class HumanGame {
         switch (cmd) {
             case "answer" -> seat.answer(req);
             case "stops" -> seat.setStops(req, true);
-            case "concede" -> {
-                seat.abort();
-                SwingUtilities.invokeLater(() -> ((PlayerControllerHuman) human.getController()).concede());
+            case "concede" -> concede();
+            case "end" -> {
+                left = true;
+                end();
             }
-            case "end" -> end();
             default -> throw new IllegalArgumentException("Unknown game command: " + cmd);
         }
+    }
+
+    /** Two players left: that's the game. More: you're out, and the others play on (HumanSeat.concede). */
+    private void concede() {
+        if (human.hasLost()) {
+            return;
+        }
+        if (game.getPlayers().size() > 2) {
+            seat.concede();
+            return;
+        }
+        seat.abort();
+        SwingUtilities.invokeLater(() -> ((PlayerControllerHuman) human.getController()).concede());
     }
 
     /** Leave the game: it ends as abandoned, and its thread stops. */
@@ -486,8 +523,9 @@ final class HumanGame {
         return over;
     }
 
+    /** Whether it's stopping, or should be: it was left, or it reached its time limit. */
     boolean abandoned() {
-        return abandoned && !timedOut;               // a watched game at its limit ends as a draw, reported
+        return abandoned;
     }
 
     // --- what the seats call ---------------------------------------------------------------------------------

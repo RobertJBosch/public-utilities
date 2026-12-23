@@ -152,6 +152,9 @@ final class Protocol {
                         }
                     }
                     case "play" -> {
+                        if (!leftGameStopped(req)) {             // a Test run right after leaving a game
+                            return;
+                        }
                         if (human != null && !human.over()) {
                             send(error(req, "A game against you is running: Forge plays one game at a time"));
                             continue;
@@ -236,8 +239,10 @@ final class Protocol {
         return m;
     }
 
-    /** A game that was left (a walk back) stops before the next starts. One that won't is stuck in Forge:
-     * the process is replaced (restart_required), rather than refusing every game after it. */
+    /** A game that was left (a walk back, or one stopped at its time limit) stops before the next starts, whichever
+     * kind that is: a Test run begun while a look-ahead AI was still thinking in the game just left had every game
+     * refused until it had thought it through. One that won't stop is stuck in Forge: the process is replaced
+     * (restart_required), rather than refusing every game after it. */
     private boolean leftGameStopped(final JsonObject req) throws InterruptedException {
         final HumanGame g = human;
         if (g != null && !g.over() && g.abandoned() && !g.awaitStop(LEFT_GAME_STOP_MS)) {
