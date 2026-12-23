@@ -76,6 +76,8 @@ import forge.util.MyRandom;
  * log so far} comes, then the game goes on live. Every decision carries "checksum", the whole
  * state's (StateSnapshot, libraries included), which is how a replay knows it's on track. The numbers
  * Forge gives its own hidden effects may differ (ReplayMatch): "numbers" says how many did, if any.
+ * Until then {"type":"replaying", "done": answers replayed so far, "of": all of them} says how far it is, at most
+ * twice a second and not in the first half second. Stops changes aren't counted, as in "at".
  * "checksums" are this run's, for each answer replayed: put in the record in place of the recorded
  * ones, they make it one run's again, and a game played on from here can be replayed too.
  *

@@ -347,6 +347,9 @@ and talks to it over stdin / stdout.
     out when none did). The log says each number put right, and for a replay that stops: where, the kind of decision
     asked and recorded, both checksums, and how many numbers were tried. `-Dvisionsort.effects.off=<n>` puts the numbers
     off by n and up to 4 more in every checksum, for VisionSort's test of all this.
+  - A replay says how far it is: `{"type": "replaying", "done": 120, "of": 257}`, the answers without the changes of stops,
+    at most twice a second and not in the first half second. It needs no answer, so the contract stays 1.
+  - A replay that reaches the game's end with answers left over isn't exact any more: that's not the game recorded.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:

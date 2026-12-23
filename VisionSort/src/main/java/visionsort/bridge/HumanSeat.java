@@ -163,6 +163,7 @@ final class HumanSeat {
     private final Game game;
     private final Player me;
     private final List<Player> seats;
+    private static final long SAY_EVERY_NS = 500_000_000L;     // a replay's progress
     private final Sink sink;
     private final HumanGame owner;
     final boolean showHands;
@@ -202,6 +203,7 @@ final class HumanSeat {
     private int replayed;
     private int toReplay;                     // the answers a replay began with (its changes of stops not counted)
     private boolean exact = true;
+    private long saidAt;                      // when "replaying" last said how far the replay is (System.nanoTime)
     private final ReplayMatch numbers = new ReplayMatch();     // Forge's own numbers for its hidden effects may differ
     private final List<String> checksums = new ArrayList<>();  // this run's, for each answer replayed
     // unless-they-pay (Taxes, HumanController.payCostToPreventEffect): the tax being asked; every decision sent
@@ -318,6 +320,7 @@ final class HumanSeat {
             toReplay += "stops".equals(str(e.getAsJsonObject(), "kind")) ? 0 : 1;
         }
         replaying = !replay.isEmpty();
+        saidAt = System.nanoTime();
         resumePending = !replaying && announce;        // a walk back to the first decision still says so
         drainStops();
     }
@@ -329,6 +332,10 @@ final class HumanSeat {
 
     void endReplayQuietly() {
         if (resumePending || replaying) {
+            if (replaying) {                           // over with answers left: not the game that was recorded
+                System.err.println("VisionSort replay: the game was over after " + replayed + " of " + toReplay + " decisions");
+                exact = false;
+            }
             replay.clear();
             replaying = false;
             resumePending = false;
@@ -340,6 +347,19 @@ final class HumanSeat {
      *  in this replay aren't off again from its middle on when it's next restored (design Decision 3). */
     private void resumed() {
         owner.resumed(replayed, exact, checksums, numbers.differed());
+    }
+
+    /** How far the replay is, at most twice a second: a long one takes minutes, and a short one needs no count. */
+    private void sayHowFar() {
+        final long now = System.nanoTime();
+        if (now - saidAt < SAY_EVERY_NS) {
+            return;
+        }
+        saidAt = now;
+        final JsonObject m = new JsonObject();
+        m.addProperty("done", replayed);
+        m.addProperty("of", toReplay);
+        sink.send("replaying", m);
     }
 
     private void drainStops() {
@@ -467,6 +487,7 @@ final class HumanSeat {
                 final Pending p = new Pending(id, kind, input, options, d, reply, checksum, replayed);
                 replayed++;
                 pending = p;
+                sayHowFar();
                 final JsonObject a = next.deepCopy();
                 a.addProperty("decision", id);
                 drainStops();                          // a stops change made right after this answer
