@@ -387,6 +387,10 @@ and talks to it over stdin / stdout.
     indestructible"), not that it was made "a noncreature permanent".
   - Seeds and checksums are unchanged.
 
+- 0.21.1: "name a card" takes the name on a card's printing as well as Forge's own. Forge knows Mathise, Surge Channeler as
+  Simon, Wild Magic Sorcerer, and answered "can't be named here". A name that's another card's own stays that card's. Seeds,
+  checksums and replays are unchanged.
+
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
 

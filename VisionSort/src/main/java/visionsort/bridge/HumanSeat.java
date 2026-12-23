@@ -2296,6 +2296,12 @@ final class HumanSeat {
             final String n = ((CardFaceView) c).getName();
             byName.putIfAbsent(n.toLowerCase(Locale.ROOT), c);
         }
+        for (final T c : choices) {                     // the name on a printing, too: Mathise, Surge Channeler is Forge's
+            final String n = ((CardFaceView) c).displayName();       // Simon, Wild Magic Sorcerer. Its own names come first
+            if (n != null) {
+                byName.putIfAbsent(n.toLowerCase(Locale.ROOT), c);
+            }
+        }
         final JsonObject f = new JsonObject();
         f.addProperty("allowed", choices.size());       // how many names it would take (one is asked)
         final JsonObject a = ask("name_card", text, f, x -> {
