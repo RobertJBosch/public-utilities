@@ -339,6 +339,14 @@ and talks to it over stdin / stdout.
     combat is in the checksum, so until now a game with one of those parted there when it was replayed.
   - A refused target comes with Forge's reason: "Forge won't take Grizzly Bears: Cannot target this card (must have
     different controllers)". It was in the text of the question asked again.
+  - A replay isn't stopped any more by the number Forge gives a hidden effect of its own ("Static Effect #50347294"). It
+    counts every ability built, the AI's look-ahead included, and that can differ between two runs of the same game. When
+    a checksum doesn't fit, the number that makes it fit is searched for (`ReplayMatch`), up to 10,000 either way. The
+    checksum itself is unchanged, so games recorded on any bridge gain from this.
+  - `resumed` has `"checksums"`, this run's for each answer replayed, and `"numbers"`, how many such numbers differed (left
+    out when none did). The log says each number put right, and for a replay that stops: where, the kind of decision
+    asked and recorded, both checksums, and how many numbers were tried. `-Dvisionsort.effects.off=<n>` puts the numbers
+    off by n and up to 4 more in every checksum, for VisionSort's test of all this.
 
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
@@ -381,6 +389,13 @@ mvn package
 ```
 
 That gives `target/visionsort-forge-bridge-<version>.jar` (the version in `pom.xml`).
+
+`ReplayMatch` has a check of its own, on made-up states (`src/test`; a plain `main`, so there's no test library to get).
+Run it after a build that changed it; it takes a second and says what's wrong, if anything:
+
+```
+java -cp "target/classes;target/test-classes;<forge>/forge-gui-desktop-2.0.16-jar-with-dependencies.jar" visionsort.bridge.ReplayMatchCheck
+```
 
 ## Running
 

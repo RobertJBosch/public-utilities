@@ -200,7 +200,10 @@ final class HumanSeat {
     private volatile boolean replaying;
     private volatile boolean resumePending;   // the replay is over: say so before the next live message
     private int replayed;
+    private int toReplay;                     // the answers a replay began with (its changes of stops not counted)
     private boolean exact = true;
+    private final ReplayMatch numbers = new ReplayMatch();     // Forge's own numbers for its hidden effects may differ
+    private final List<String> checksums = new ArrayList<>();  // this run's, for each answer replayed
     // unless-they-pay (Taxes, HumanController.payCostToPreventEffect): the tax being asked; every decision sent
     // meanwhile carries it as "unless"
     private volatile JsonObject tax;
@@ -304,13 +307,15 @@ final class HumanSeat {
     }
 
     /** Replay these recorded answers (the "answers" an earlier game ended with, or VisionSort's own record
-     *  of them): each is checked against the decision it answers - same kind, same state checksum - and
-     *  given silently. When they run out, or one doesn't fit (the game went differently), "resumed" says
-     *  how many were replayed and whether all fitted, and the game goes on live from there. */
+     *  of them): each is checked against the decision it answers - same kind, same state checksum, the
+     *  numbers of Forge's hidden effects aside (ReplayMatch) - and given silently. When they run out, or
+     *  one doesn't fit (the game went differently), "resumed" says how many were replayed and whether all
+     *  fitted, and the game goes on live from there. */
     void setReplay(final JsonArray entries, final int firstId, final boolean announce) {
         nextId = Math.max(0, firstId - 1);
         for (final JsonElement e : entries) {
             replay.add(e.getAsJsonObject().deepCopy());
+            toReplay += "stops".equals(str(e.getAsJsonObject(), "kind")) ? 0 : 1;
         }
         replaying = !replay.isEmpty();
         resumePending = !replaying && announce;        // a walk back to the first decision still says so
@@ -327,8 +332,14 @@ final class HumanSeat {
             replay.clear();
             replaying = false;
             resumePending = false;
-            owner.resumed(replayed, exact);
+            resumed();
         }
+    }
+
+    /** This run's checksums go along: a save of the game from here on then comes from one run, and the numbers put right
+     *  in this replay aren't off again from its middle on when it's next restored (design Decision 3). */
+    private void resumed() {
+        owner.resumed(replayed, exact, checksums, numbers.differed());
     }
 
     private void drainStops() {
@@ -443,14 +454,16 @@ final class HumanSeat {
         if (v != null) {
             v.entrySet().forEach(e -> d.add(e.getKey(), e.getValue()));
         }
-        final String checksum = StateSnapshot.checksum(StateSnapshot.of(game));   // the whole state, libraries too
+        final String now = StateSnapshot.text(StateSnapshot.of(game));            // the whole state, libraries too
+        final String checksum = StateSnapshot.checksum(now);
         d.addProperty("checksum", checksum);
         owner.step();
         if (replaying) {
             final JsonObject next = replay.peekFirst();
             final String want = next == null ? null : str(next, "checksum");
-            if (next != null && kind.equals(str(next, "kind")) && (want == null || want.equals(checksum))) {
+            if (next != null && kind.equals(str(next, "kind")) && (want == null || fits(now, checksum, want))) {
                 replay.pollFirst();
+                checksums.add(checksum);
                 final Pending p = new Pending(id, kind, input, options, d, reply, checksum, replayed);
                 replayed++;
                 pending = p;
@@ -464,11 +477,15 @@ final class HumanSeat {
                 }
                 return id;
             }
-            drift();                                   // not the decision that was answered then: live from here
+            // not the decision that was answered then: live from here
+            System.err.println("VisionSort replay: stopped at decision " + (replayed + 1) + " of " + toReplay + ": it's " + kind
+                    + ", recorded " + (next == null ? "nothing" : str(next, "kind")) + "; checksum " + checksum + ", recorded "
+                    + want + "; " + (next != null && kind.equals(str(next, "kind")) ? numbers.tried() : 0) + " internal numbers tried");
+            drift();
         }
         if (resumePending) {
             resumePending = false;
-            owner.resumed(replayed, exact);
+            resumed();
         }
         if (aborted) {                                // the game ended while this was being asked
             if (reply != null) {
@@ -485,6 +502,19 @@ final class HumanSeat {
         return id;
     }
 
+    /** The recorded state - as it is, or with Forge's own numbers for its hidden effects put right. */
+    private boolean fits(final String state, final String checksum, final String want) {
+        if (want.equals(checksum)) {
+            numbers.fits(state);
+            return true;
+        }
+        final boolean same = numbers.matches(state, want);
+        if (same) {
+            numbers.found().forEach(x -> System.err.println("VisionSort replay: decision " + (replayed + 1) + ": " + x));
+        }
+        return same;
+    }
+
     private void refuse(final Pending p, final String reason) {
         // every refusal in bridge.log, with the decision and its kind: a report's log then says what was refused and
         // why, whichever path refused it (the sweep, 2026-12-06: block pairs, pay_mana and dialogs said nothing)
@@ -495,6 +525,7 @@ final class HumanSeat {
             // asked in the middle of it. Its last answer too (resumePending): that used to send VisionSort a
             // "refused" for a decision it never saw, then "resumed" said exact (cleanup pass 2026-11-26)
             replayed = p.before();
+            checksums.subList(replayed, checksums.size()).clear();
             drift();
             return;
         }

@@ -74,7 +74,10 @@ import forge.util.MyRandom;
  * replayed decisions aren't sent: when the answers run out, or one doesn't fit the game any more,
  * {"type":"resumed", "at": answers replayed, "exact": all fitted, "state", "log": the whole game
  * log so far} comes, then the game goes on live. Every decision carries "checksum", the whole
- * state's (StateSnapshot, libraries included), which is how a replay knows it's on track.
+ * state's (StateSnapshot, libraries included), which is how a replay knows it's on track. The numbers
+ * Forge gives its own hidden effects may differ (ReplayMatch): "numbers" says how many did, if any.
+ * "checksums" are this run's, for each answer replayed: put in the record in place of the recorded
+ * ones, they make it one run's again, and a game played on from here can be replayed too.
  *
  * The AI seats are set up exactly as in PlayCommand (skills, mistakes, look-ahead), seeded the
  * same way, so a game is a pure function of its seed, decks, settings and your answers: "ended"
@@ -594,8 +597,9 @@ final class HumanGame {
         send("update", m);
     }
 
-    /** A replay has reached the point to go on from: the state and the whole log so far. */
-    synchronized void resumed(final int at, final boolean exact) {
+    /** A replay has reached the point to go on from: the state and the whole log so far, this run's checksums for the
+     *  answers replayed, and how many of Forge's own numbers differed (ReplayMatch). */
+    synchronized void resumed(final int at, final boolean exact, final List<String> checksums, final int numbers) {
         final List<GameLogEntry> entries = new ArrayList<>(game.getGameLog().getLogEntries(null));   // newest first
         logSeen = entries.size();
         Collections.reverse(entries);
@@ -607,6 +611,12 @@ final class HumanGame {
         final JsonObject m = new JsonObject();
         m.addProperty("at", at);
         m.addProperty("exact", exact);
+        final JsonArray sums = new JsonArray();
+        checksums.forEach(sums::add);
+        m.add("checksums", sums);
+        if (numbers > 0) {
+            m.addProperty("numbers", numbers);
+        }
         m.add("state", state());
         m.add("log", log);
         m.add("why", reasons.of(entries));

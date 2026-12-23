@@ -57,6 +57,10 @@ final class StateSnapshot {
     private static final byte[] COLOR_BYTES = {MagicColor.WHITE, MagicColor.BLUE, MagicColor.BLACK,
             MagicColor.RED, MagicColor.GREEN, MagicColor.COLORLESS};
 
+    /** For VisionSort's test: the numbers of Forge's hidden effects are this far off in every checksum, as after a run
+     *  whose AI thought otherwise. */
+    private static final int EFFECTS_OFF = Integer.getInteger("visionsort.effects.off", 0);
+
     private StateSnapshot() {}
 
     static JsonObject of(final Game game) {
@@ -99,9 +103,22 @@ final class StateSnapshot {
 
     /** First 16 hex digits of the SHA-256 of the state's compact JSON. */
     static String checksum(final JsonObject state) {
+        return checksum(text(state));
+    }
+
+    /** The state's compact JSON: what the checksum is of (ReplayMatch looks into it). */
+    static String text(final JsonObject state) {
+        final String text = GSON.toJson(state);
+        return EFFECTS_OFF == 0 ? text : ReplayMatch.off(text, EFFECTS_OFF);
+    }
+
+    static String checksum(final String text) {
+        return HexFormat.of().formatHex(sha256().digest(text.getBytes(StandardCharsets.UTF_8)), 0, 8);
+    }
+
+    static MessageDigest sha256() {
         try {
-            final byte[] d = MessageDigest.getInstance("SHA-256").digest(GSON.toJson(state).getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(d, 0, 8);
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);   // every JVM has SHA-256
         }
