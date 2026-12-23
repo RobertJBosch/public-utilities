@@ -21,6 +21,7 @@ import forge.game.ability.ApiType;
 import forge.game.card.Card;
 import forge.game.card.CardCollection;
 import forge.game.card.CardCollectionView;
+import forge.game.combat.Combat;
 import forge.game.cost.Cost;
 import forge.game.cost.CostPartMana;
 import forge.game.mana.ManaConversionMatrix;
@@ -88,6 +89,19 @@ final class HumanController extends PlayerControllerHuman {
         } finally {
             owner.reasons().done();
         }
+    }
+
+    /** Your attack, before anything is tapped or paid: what let each creature attack, or made it, is noted now. */
+    @Override
+    public void declareAttackers(final Player attacker, final Combat combat) {
+        super.declareAttackers(attacker, combat);
+        owner.reasons().attack(attacker, combat);
+    }
+
+    @Override
+    public void declareBlockers(final Player defender, final Combat combat) {
+        super.declareBlockers(defender, combat);
+        owner.reasons().block(defender, combat);
     }
 
     // your payments, for why a cost wasn't the printed one (CostChanges), as DecisionHook does for an AI's: Forge decides

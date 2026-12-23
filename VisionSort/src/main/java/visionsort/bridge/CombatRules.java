@@ -58,12 +58,18 @@ final class CombatRules {
      * (the real one in the declare-attackers step; before it, a fresh one for the same player).
      */
     static String mustAttack(final Card c, final Combat combat) {
+        final List<Reason> why = mustAttackFor(c, combat, c.getController());
+        return why.isEmpty() ? null : joined(why);
+    }
+
+    /** The same, reason by reason in the words `viewer` may read (CombatReasons): none when it needn't attack. */
+    static List<Reason> mustAttackFor(final Card c, final Combat combat, final Player viewer) {
         if (!CombatUtil.canAttack(c)) {
-            return null;
+            return List.of();
         }
         final AttackRequirement req = combat.getAttackConstraints().getRequirements().get(c);
         if (req == null || !req.hasRequirement()) {
-            return null;
+            return List.of();
         }
         final Map<GameEntity, Integer> counts = counts(req);
         final Game game = c.getGame();
@@ -74,7 +80,21 @@ final class CombatRules {
                 break;
             }
         }
-        return must ? requirementWhy(c) : null;
+        return must ? requirements(c, viewer) : List.of();
+    }
+
+    /** One reason a creature must attack or block: CombatReasons' code, the card it's from (null: none kept) and the words. */
+    record Reason(String code, Card host, String words) {}
+
+    private static String joined(final List<Reason> why) {
+        final StringJoiner all = new StringJoiner("; ");
+        why.forEach(r -> all.add(r.words()));
+        return all.toString();
+    }
+
+    /** What a card behind a reason is called: an effect's by the card that made it, and none its viewer can't see. */
+    private static String named(final Card host, final Player viewer) {
+        return ViewState.nameOf(PlayReasons.source(host), viewer);
     }
 
     /** The defenders' requirement counts for one creature (AttackRequirement.getSortedRequirements). */
@@ -88,9 +108,13 @@ final class CombatRules {
 
     /** What makes `c` attack, in words: "goaded by Caesar", "it attacks each combat if able", "<card>: attack <who>". */
     static String requirementWhy(final Card c) {
-        final StringJoiner why = new StringJoiner("; ");
+        return joined(requirements(c, c.getController()));
+    }
+
+    private static List<Reason> requirements(final Card c, final Player viewer) {
+        final List<Reason> why = new ArrayList<>();
         if (c.isGoaded()) {
-            why.add("goaded by " + names(c.getGoaded()));
+            why.add(new Reason("goad", null, "goaded by " + names(c.getGoaded())));
         }
         Statics.each(c.getGame(), (host, st) -> {
             if (!st.checkConditions(StaticAbilityMode.MustAttack) || !st.matchesValidParam("ValidCreature", c)) {
@@ -99,13 +123,19 @@ final class CombatRules {
             if (st.hasParam("MustAttack")) {
                 final StringJoiner who = new StringJoiner(" or ");
                 forge.game.ability.AbilityUtils.getDefinedEntities(host, st.getParam("MustAttack"), st)
-                        .forEach(e -> who.add(e.getName()));
-                why.add(host.getName() + ": attack " + who);
+                        .stream().filter(e -> !c.getController().equals(e)).forEach(e -> who.add(e.getName()));
+                if (who.length() > 0) {                  // (an AI's Kardur, of two players: only its own controller)
+                    why.add(new Reason("must", host, named(host, viewer) + ": attack " + who));
+                }
             } else {
-                why.add(host.equals(c) ? "it attacks each combat if able" : host.getName() + ": attacks each combat if able");
+                why.add(new Reason("must", host, host.equals(c) ? "it attacks each combat if able"
+                        : named(host, viewer) + ": attacks each combat if able"));
             }
         });
-        return why.length() == 0 ? "the rules require it" : why.toString();
+        if (why.isEmpty()) {
+            why.add(new Reason("must", null, "the rules require it"));
+        }
+        return why;
     }
 
     /**
@@ -188,6 +218,10 @@ final class CombatRules {
 
     /** {"cost": "{2}", "from": ["Ghostly Prison"]} for attacking `d` with `c`, or null when it's free. */
     static JsonObject attackCost(final Card c, final GameEntity d) {
+        return attackCost(c, d, c.getController());
+    }
+
+    static JsonObject attackCost(final Card c, final GameEntity d, final Player viewer) {
         final Game game = c.getGame();
         final Cost cost = CombatUtil.getAttackCost(game, c, d);
         if (cost == null) {
@@ -195,8 +229,11 @@ final class CombatRules {
         }
         final JsonArray from = new JsonArray();
         Statics.each(game, (host, st) -> {
-            if (st.getAttackCost(c, d, List.of()) != null && !from.contains(new com.google.gson.JsonPrimitive(host.getName()))) {
-                from.add(host.getName());
+            if (st.getAttackCost(c, d, List.of()) != null) {
+                final var name = new com.google.gson.JsonPrimitive(named(host, viewer));
+                if (!from.contains(name)) {
+                    from.add(name);
+                }
             }
         });
         final JsonObject o = new JsonObject();
@@ -273,20 +310,26 @@ final class CombatRules {
         final StringJoiner which = new StringJoiner(" and ");
         for (final Card a : blocker.getMustBlockCards()) {
             if (combat.isAttacking(a)) {
-                which.add(a.getName());
+                which.add(ViewState.nameOf(a, blocker.getController()));
             }
         }
         if (which.length() > 0) {
             why.add("Must block " + which + " if able");
         }
-        if (StaticAbilityMustBlock.blocksEachCombatIfAble(blocker)) {
-            Statics.each(blocker.getGame(), (host, st) -> {
-                if (st.checkConditions(StaticAbilityMode.MustBlock) && StaticAbilityMustBlock.applyBlocksEachCombatIfAble(st, blocker)) {
-                    why.add(host.equals(blocker) ? "blocks each combat if able" : host.getName() + ": blocks each combat if able");
-                }
-            });
-        }
+        blocksEachCombat(blocker, blocker.getController()).forEach(r -> why.add(r.words()));
         return why.length() == 0 ? null : why.toString();
+    }
+
+    /** The cards that have `blocker` block each combat if able (Watchdog itself, Grand Melee), one by one. */
+    static List<Reason> blocksEachCombat(final Card blocker, final Player viewer) {
+        final List<Reason> why = new ArrayList<>();
+        Statics.each(blocker.getGame(), (host, st) -> {
+            if (st.checkConditions(StaticAbilityMode.MustBlock) && StaticAbilityMustBlock.applyBlocksEachCombatIfAble(st, blocker)) {
+                why.add(new Reason("must_block", host, host.equals(blocker) ? "blocks each combat if able"
+                        : named(host, viewer) + ": blocks each combat if able"));
+            }
+        });
+        return why;
     }
 
     /**
