@@ -111,6 +111,17 @@ final class HumanSeat {
     private record Pending(int id, String kind, Input input, List<Object> options, JsonObject decision,
             CompletableFuture<JsonObject> reply, String checksum, int before) {}
 
+    /** Where you get priority. ownSpells (respond-to-your-own): with your own item on top of the stack. */
+    private record Stops(Set<PhaseType> mine, Set<PhaseType> theirs, boolean aiSpells, boolean ownSpells) {
+        static Stops of(final JsonObject s) {
+            return new Stops(phases(s.has("mine") ? s.getAsJsonArray("mine") : null),
+                    phases(s.has("theirs") ? s.getAsJsonArray("theirs") : null),
+                    !s.has("ai_spells") || s.get("ai_spells").getAsBoolean(),
+                    // absent means off, as an older app sends it
+                    s.has("own_spells") && s.get("own_spells").getAsBoolean());
+        }
+    }
+
     private static final ZoneType[] ACTION_ZONES = {ZoneType.Hand, ZoneType.Battlefield, ZoneType.Command,
             ZoneType.Graveyard, ZoneType.Exile};
     /** The fourth pass's walk (0.16.0, otherCards): each player's zones in this order. */
@@ -172,10 +183,7 @@ final class HumanSeat {
     private final Gui gui = new Gui();
     private PlayerControllerHuman controller;
 
-    private volatile Set<PhaseType> stopsMine = EnumSet.noneOf(PhaseType.class);
-    private volatile Set<PhaseType> stopsTheirs = EnumSet.noneOf(PhaseType.class);
-    private volatile boolean aiSpells = true;
-    private volatile boolean ownSpells;   // respond-to-your-own: priority with your own item on top of the stack
+    private volatile Stops stops = new Stops(Set.of(), Set.of(), true, false);
 
     private int nextId;
     private volatile Pending pending;
@@ -205,6 +213,8 @@ final class HumanSeat {
     private int replayed;
     private int toReplay;                     // the answers a replay began with (its changes of stops not counted)
     private boolean exact = true;
+    private String looked;                    // the last checksum and state stopsYou compared, and whether they fitted
+    private boolean lookedFits;
     private long saidAt;                      // when "replaying" last said how far the replay is (System.nanoTime)
     private final ReplayMatch numbers = new ReplayMatch();     // Forge's own numbers for its hidden effects may differ
     private final List<String> checksums = new ArrayList<>();  // this run's, for each answer replayed
@@ -270,11 +280,7 @@ final class HumanSeat {
     void setStops(final JsonObject s, final boolean record) {
         // checked whole before anything changes or is recorded (cleanup pass 2026-11-26: an unknown phase was kept in
         // the answers first, so the save could never be resumed, and a bad "theirs" left "mine" already changed)
-        final Set<PhaseType> mine = phases(s.has("mine") ? s.getAsJsonArray("mine") : null);
-        final Set<PhaseType> theirs = phases(s.has("theirs") ? s.getAsJsonArray("theirs") : null);
-        final boolean spells = !s.has("ai_spells") || s.get("ai_spells").getAsBoolean();
-        // respond-to-your-own: absent means off, as an older app sends it
-        final boolean own = s.has("own_spells") && s.get("own_spells").getAsBoolean();
+        final Stops now = Stops.of(s);
         if (record) {
             final JsonObject r = new JsonObject();
             for (final String k : new String[] {"mine", "theirs", "ai_spells", "own_spells"}) {
@@ -287,13 +293,53 @@ final class HumanSeat {
                 answers.add(r);
             }
         }
-        stopsMine = mine;
-        stopsTheirs = theirs;
-        aiSpells = spells;
-        if (own != ownSpells) {
-            System.err.println("VisionSort stops: your own spells and abilities " + (own ? "stop you" : "don't stop you"));
+        if (now.ownSpells() != stops.ownSpells()) {
+            System.err.println("VisionSort stops: your own spells and abilities " + (now.ownSpells() ? "stop you" : "don't stop you"));
         }
-        ownSpells = own;
+        stops = now;
+    }
+
+    /**
+     * Whether you're asked at this priority. In a replay, a change of stops recorded between two answers doesn't say when
+     * it was made: with the later decision open, or while the AI was still playing towards it. Taken at the first answer
+     * it came a decision early (a stop turned off at the decision it had led to: that decision never came again, and the
+     * replay parted there). But the record does say where you were asked next. So the changes wait for that decision, and
+     * where the stops before and after them disagree, you're asked if this is the state it was asked in.
+     */
+    private synchronized boolean stopsYou(final java.util.function.Predicate<Stops> asks) {
+        final boolean before = asks.test(stops);
+        boolean one = before;                          // any of them asks
+        boolean all = before;
+        boolean last = before;
+        JsonObject next = null;                        // the answer after the changes
+        for (final JsonObject e : replay) {
+            if (!"stops".equals(str(e, "kind"))) {
+                next = e;
+                break;
+            }
+            last = asks.test(Stops.of(e));
+            one |= last;
+            all &= last;
+        }
+        if (one == all) {
+            return one;
+        }
+        if (next == null) {
+            return true;                               // the end of the record: better a decision too many than one lost
+        }
+        if (!"priority".equals(str(next, "kind"))) {
+            return false;
+        }
+        final String want = str(next, "checksum");
+        if (want == null) {
+            return last;                               // nothing to tell by
+        }
+        final String now = StateSnapshot.text(StateSnapshot.of(game));
+        if (!(want + now).equals(looked)) {            // (Forge asks twice about a phase it skips, and a search takes a while)
+            looked = want + now;
+            lookedFits = fits(now, StateSnapshot.checksum(now), want);
+        }
+        return lookedFits;
     }
 
     private static Set<PhaseType> phases(final JsonArray names) {
@@ -318,13 +364,17 @@ final class HumanSeat {
     void setReplay(final JsonArray entries, final int firstId, final boolean announce) {
         nextId = Math.max(0, firstId - 1);
         for (final JsonElement e : entries) {
-            replay.add(e.getAsJsonObject().deepCopy());
-            toReplay += "stops".equals(str(e.getAsJsonObject(), "kind")) ? 0 : 1;
+            final JsonObject o = e.getAsJsonObject().deepCopy();
+            replay.add(o);
+            if ("stops".equals(str(o, "kind"))) {
+                Stops.of(o);                           // one that can't be read is said now, not in the middle of the game
+            } else {
+                toReplay++;
+            }
         }
         replaying = !replay.isEmpty();
         saidAt = System.nanoTime();
         resumePending = !replaying && announce;        // a walk back to the first decision still says so
-        drainStops();
     }
 
     /** Messages other than the replay's end are held back while replaying. */
@@ -334,6 +384,7 @@ final class HumanSeat {
 
     void endReplayQuietly() {
         if (resumePending || replaying) {
+            drainStops();                              // (changed after the last answer)
             if (replaying) {                           // over with answers left: not the game that was recorded
                 System.err.println("VisionSort replay: the game was over after " + replayed + " of " + toReplay + " decisions");
                 exact = false;
@@ -364,10 +415,15 @@ final class HumanSeat {
         sink.send("replaying", m);
     }
 
+    /** The changes of stops made before the decision being asked: from here on they hold (stopsYou). */
     private void drainStops() {
         while (!replay.isEmpty() && "stops".equals(str(replay.peekFirst(), "kind"))) {
             setStops(replay.pollFirst(), true);
         }
+        endIfDone();
+    }
+
+    private void endIfDone() {
         if (replaying && replay.isEmpty()) {
             replaying = false;
             resumePending = true;
@@ -375,6 +431,7 @@ final class HumanSeat {
     }
 
     private void drift() {
+        drainStops();                                  // (after a refused answer)
         exact = false;
         replay.clear();
         replaying = false;
@@ -523,6 +580,9 @@ final class HumanSeat {
         d.addProperty("checksum", checksum);
         owner.step();
         if (replaying) {
+            drainStops();
+        }
+        if (replaying) {
             final JsonObject next = replay.peekFirst();
             final String want = next == null ? null : str(next, "checksum");
             if (next != null && kind.equals(str(next, "kind")) && (want == null || fits(now, checksum, want))) {
@@ -534,7 +594,7 @@ final class HumanSeat {
                 sayHowFar();
                 final JsonObject a = next.deepCopy();
                 a.addProperty("decision", id);
-                drainStops();                          // a stops change made right after this answer
+                endIfDone();
                 if (reply != null) {
                     reply.complete(a);                  // a dialog: ask() takes it at once
                 } else {
@@ -757,7 +817,7 @@ final class HumanSeat {
         if (who == null) {
             return true;
         }
-        return who.getId() == me.getId() ? !ownSpells : !aiSpells;
+        return !stopsYou(who.getId() == me.getId() ? Stops::ownSpells : Stops::aiSpells);
     }
 
     private void apply(final Pending p, final JsonObject a) {
@@ -2604,7 +2664,7 @@ final class HumanSeat {
         public boolean isUiSetToSkipPhase(final PlayerView playerTurn, final PhaseType phase) {
             final Player turn = game.getPlayer(playerTurn);
             final boolean mine = turn != null && turn.getId() == me.getId();
-            return !(mine ? stopsMine : stopsTheirs).contains(phase);
+            return !stopsYou(s -> (mine ? s.mine() : s.theirs()).contains(phase));
         }
 
         @Override

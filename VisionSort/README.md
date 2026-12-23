@@ -376,6 +376,13 @@ and talks to it over stdin / stdout.
     thinking in the game just left had its games refused until it was done.
   - A watched game that Forge won't stop at its time limit ends `"failed"` with `"restart_required"` 10 seconds later, and the
     process exits. Until now it said nothing, and every game after it was refused.
+  - A replay takes a change of stops when it was made. The record has it between two answers and doesn't say more: it was
+    applied at the first of them, a decision early if it was made with the second one open, so a stop turned off at the
+    decision it had led to lost that decision and every answer after it. Now it waits for the next decision; where the
+    stops before and after it disagree, you're asked if this is the state the next recorded answer was given in. Nothing
+    new is recorded, so older saves gain from this too. After the last answer there's nothing to compare with: you're
+    asked wherever either would. If the game really is another one just there, the replay ends at the next decision both
+    agree on, which can be later than before.
   - The log says a land or an artifact that got a keyword got it ("Heroic Intervention gave Forest hexproof and
     indestructible"), not that it was made "a noncreature permanent".
   - Seeds and checksums are unchanged.
@@ -429,8 +436,8 @@ Run it after a build that changed it; it takes a second and says what's wrong, i
 java -cp "target/classes;target/test-classes;<forge>/forge-gui-desktop-2.0.16-jar-with-dependencies.jar" visionsort.bridge.ReplayMatchCheck
 ```
 
-`GameCheck` plays real games over the protocol: conceding at a table of four, a hand a card reveals, games that are slow to
-stop or never do. Run it from Forge's folder with the command under "Running", with `<path>/target/test-classes` added to
+`GameCheck` plays real games over the protocol: conceding at a table of four, a hand a card reveals, changes of stops
+replayed, games that are slow to stop or never do. Run it from Forge's folder with the command under "Running", with `<path>/target/test-classes` added to
 `-cp` and `visionsort.bridge.GameCheck <a folder for its decks>` in place of `visionsort.bridge.Main`. It takes under a
 minute. `GameCheck <folder> limit` is right when the process ends with 3.
 

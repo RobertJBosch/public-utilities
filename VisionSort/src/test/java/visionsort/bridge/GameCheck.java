@@ -88,13 +88,14 @@ final class GameCheck {
         serving.start();
 
         final List<String> which = args.length > 1 ? List.of(args).subList(1, args.length)
-                : List.of("concede", "hand", "log", "left", "stuck");
+                : List.of("concede", "hand", "log", "stops", "left", "stuck");
         for (final String check : which) {
             only = check.contains(":") ? check.substring(check.indexOf(':') + 1) : "";
             switch (check.replaceFirst(":.*", "")) {
                 case "concede" -> concede(say);
                 case "hand" -> hand(say);
                 case "log" -> log(say);
+                case "stops" -> stops(say);
                 case "left" -> left(say);
                 case "stuck" -> stuck(say);
                 case "limit" -> limit(say);
@@ -244,6 +245,132 @@ final class GameCheck {
         end(game);
     }
 
+    // --- a change of stops, replayed -----------------------------------------------------------------------------------
+    private static final int ANSWERS = 30;
+
+    /** Each way a change can be made, then the game replayed from what VisionSort keeps: the answers and the changes in the
+     *  order they were sent, which doesn't say more about when a change was made. */
+    private static void stops(final PrintStream say) throws Exception {
+        final JsonObject usual = stops("main1,blockers,main2", "blockers,end", true, false);
+        changing(say, "no change (what the others are compared with)", 7, usual, m -> false, null, ANSWERS);
+        changing(say, "a stop turned off at the decision it led to", 7, usual,
+                m -> type(m, "decision") && at(m, 1, "end"), stops("main1,blockers,main2", "blockers", true, false), ANSWERS);
+        changing(say, "a stop turned on for a step already past", 7, usual,
+                m -> type(m, "decision") && at(m, 0, "main1") && turn(m) > 2, stops("upkeep,draw,main1,main2", "end", true, false), ANSWERS);
+        changing(say, "your own spells, turned off with one on the stack", 7, stops("main1,main2", "end", true, true),
+                m -> type(m, "decision") && stack(m, 0), stops("main1,main2", "end", true, false), ANSWERS);
+        changing(say, "the AI's spells, turned off with one on the stack", 7, usual,
+                m -> type(m, "decision") && stack(m, 1), stops("main1,blockers,main2", "blockers,end", false, false), ANSWERS);
+        for (int seed = 7; seed < 12; seed++) {
+            changing(say, "every stop turned on while the AI plays (seed " + seed + ")", seed, usual,
+                    GameCheck::partway, stops("upkeep,draw,main1,main2,end", "upkeep,draw,main1,main2,end", true, true), ANSWERS);
+            changing(say, "stops turned off while the AI plays (seed " + seed + ")", seed,
+                    stops("upkeep,draw,main1,main2,end", "upkeep,draw,main1,main2,end", true, true),
+                    GameCheck::partway, stops("main1", "", false, false), ANSWERS);
+        }
+        changing(say, "a stop turned off at the decision the game was left at", 7, usual,
+                m -> type(m, "decision") && at(m, 1, "end"), stops("main1,blockers,main2", "blockers", true, false), 0);
+    }
+
+    /** when: the message to make the change at, from the sixth answer on; answers: how many are given in all (0: none after
+     *  the change). */
+    private static void changing(final PrintStream say, final String how, final int seed, final JsonObject from,
+            final Predicate<JsonObject> when, final JsonObject to, final int answers) throws Exception {
+        if (!how.contains(only)) {
+            return;
+        }
+        final String[] mine = {"Zurgo Bellstriker", "20 Raging Goblin", "20 Lightning Bolt", "59 Mountain"};
+        final String[] other = {"Zurgo Bellstriker", "40 Raging Goblin", "59 Mountain"};
+        final JsonObject r = request("play_human", mine, other);
+        r.addProperty("seed", seed);
+        r.add("stops", from);
+        r.getAsJsonArray("players").get(0).getAsJsonObject().addProperty("human", true);
+        String game = started(r);
+        final JsonArray kept = new JsonArray();
+        int given = 0;
+        boolean changed = to == null;
+        JsonObject open;
+        while (true) {
+            final JsonObject m = next(HUNG_S);
+            if (m == null || type(m, "ended") || type(m, "failed")) {
+                check(say, "replayed after " + how + " (the game stopped first: " + brief(m) + ")", false);
+                return;
+            }
+            if (!changed && given > 5 && when.test(m)) {
+                changed = true;
+                final JsonObject c = to.deepCopy();
+                c.addProperty("kind", "stops");
+                kept.add(c);
+                final JsonObject s = to.deepCopy();
+                s.addProperty("cmd", "stops");
+                s.addProperty("game", game);
+                send(s);
+            }
+            if (type(m, "decision")) {
+                open = m.getAsJsonObject("decision");
+                if (changed && given >= answers) {
+                    break;
+                }
+                final JsonObject a = answer(game, m);
+                a.addProperty("kind", string(open, "kind"));
+                a.addProperty("checksum", string(open, "checksum"));
+                List.of("cmd", "game", "decision").forEach(a::remove);
+                kept.add(a);
+                given++;
+            }
+        }
+        end(game);
+        r.addProperty("id", ++ids);
+        r.add("replay", kept);
+        game = started(r);
+        JsonObject m;
+        do {
+            m = next(HUNG_S);
+        } while (m != null && !type(m, "resumed") && !type(m, "failed"));
+        final String got = m == null || !type(m, "resumed") ? brief(m) : m.get("at").getAsInt() + " of " + given + " answers";
+        final boolean exact = type(m, "resumed") && m.get("exact").getAsBoolean() && m.get("at").getAsInt() == given;
+        while (exact && m != null && !type(m, "decision")) {
+            m = next(HUNG_S);
+        }
+        check(say, "replayed after " + how + " (" + got + ")",
+                exact && string(m.getAsJsonObject("decision"), "checksum").equals(string(open, "checksum")));
+        end(game);
+    }
+
+    /** The AI is playing, and past its upkeep and draw: steps the change is about are behind it, others ahead. */
+    private static boolean partway(final JsonObject m) {
+        return type(m, "update") && m.has("state") && m.getAsJsonObject("state").get("active").getAsInt() == 1
+                && List.of("main1", "attackers", "damage", "main2").contains(string(m.getAsJsonObject("state"), "phase"));
+    }
+
+    private static JsonObject stops(final String mine, final String theirs, final boolean aiSpells, final boolean ownSpells) {
+        final JsonObject s = new JsonObject();
+        for (final String[] of : new String[][] {{"mine", mine}, {"theirs", theirs}}) {
+            final JsonArray phases = new JsonArray();
+            for (final String p : of[1].isEmpty() ? new String[0] : of[1].split(",")) {
+                phases.add(p);
+            }
+            s.add(of[0], phases);
+        }
+        s.addProperty("ai_spells", aiSpells);
+        s.addProperty("own_spells", ownSpells);
+        return s;
+    }
+
+    /** Your priority with an empty stack, in this phase of this seat's turn. */
+    private static boolean at(final JsonObject m, final int seat, final String phase) {
+        final JsonObject s = m.getAsJsonObject("state");
+        return kind(m, "priority") && s.get("active").getAsInt() == seat && phase.equals(string(s, "phase"))
+                && !stack(m, 0) && !stack(m, 1);
+    }
+
+    /** Your priority with something of this seat's on the stack. */
+    private static boolean stack(final JsonObject m, final int seat) {
+        return kind(m, "priority") && m.getAsJsonObject("state").getAsJsonArray("cards").asList().stream()
+                .map(JsonElement::getAsJsonObject)
+                .anyMatch(c -> "stack".equals(string(c, "zone")) && c.get("owner").getAsInt() == seat);
+    }
+
     // --- games that are slow to stop, or never do ----------------------------------------------------------------------
     /** Holds up a game's thread at its next event, as an AI thinking (or stuck) would: interrupts don't stop it. */
     private static final class Holding {
@@ -378,7 +505,7 @@ final class GameCheck {
     }
 
     /** A land, then whatever can be cast; no attack and no block; the first option of anything else. */
-    private static void answer(final String game, final JsonObject m) throws Exception {
+    private static JsonObject answer(final String game, final JsonObject m) throws Exception {
         final JsonObject d = m.getAsJsonObject("decision");
         final JsonObject a = new JsonObject();
         a.addProperty("cmd", "answer");
@@ -432,6 +559,7 @@ final class GameCheck {
             }
         }
         send(a);
+        return a;
     }
 
     private static boolean type(final JsonObject m, final String type) {
