@@ -331,6 +331,24 @@ and talks to it over stdin / stdout.
   bridge that says its own number ("The contract", below). Nothing else changes: seeds, checksums and replays are as in
   0.19.0.
 
+- Next: why each creature could attack or block, or had to (`CombatReasons`). `"why"` has two more kinds, `"attack"` and
+  `"block"`, for one declaration, however many lines of text its log entry has: `"seat"`, and `"creatures"`, each with
+  `"card"?`, `"name"`, `"set"?`, `"number"?`, `"token"?`, `"to_seat"?` (the player attacked) or `"to"?` (the names of the
+  planeswalker or battle attacked, or of what it blocked), and `"why"`: a list, empty when nothing was unusual. A creature
+  whose reasons couldn't be read has `"unread": true` in its place. Nobody blocking has no `"why"`.
+  - A reason's `"code"`: `"haste"`, when it needed it; `"goad"`; `"must"`; `"attack_cost"` with `"cost"`; `"defender"`;
+    `"reach"`, against a flier, with `"keyword"` `"reach"` or `"flying"`; `"blocks_more"`; `"must_block"`, with `"to"` for
+    an attacker that must be blocked. `"words"` are the attack and block decisions' own.
+  - `"from"`: the cards behind it, by their own static ability. `"given": true`: something gave it that Forge doesn't
+    keep, such as Act of Treason. Neither: the creature's own. `"as_though": true`: a card only lets it act as though it had
+    haste or reach.
+  - Noted as the player has chosen, sent on Forge's event: by then the attackers are tapped, and nothing says any more
+    that they had to attack.
+  - The attack decision's words name no card you can't see (Kardur turned face down), and leave out a requirement that
+    only the creature's own controller would meet.
+  - `-Dvisionsort.why.fail` takes several kinds: `cast,attack,block`.
+  - Seeds, checksums and replays are unchanged.
+
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
 
