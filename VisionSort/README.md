@@ -331,6 +331,15 @@ and talks to it over stdin / stdout.
   bridge that says its own number ("The contract", below). Nothing else changes: seeds, checksums and replays are as in
   0.19.0.
 
+- Next:
+  - A refused answer leaves nothing behind. Two targets were picked, Forge refused the second, and the player then chose
+    none: Forge exiled the first, still selected (VisionSort's game #42). Now everything the answer had selected is taken
+    back before the question is asked again: cards, players, targets, and the amounts asked for while a spell with
+    divided damage gets new targets. What a refused attack or set of blocks declared is taken out of the combat too. The
+    combat is in the checksum, so until now a game with one of those parted there when it was replayed.
+  - A refused target comes with Forge's reason: "Forge won't take Grizzly Bears: Cannot target this card (must have
+    different controllers)". It was in the text of the question asked again.
+
 The hooked controller is generated from Forge's jar, since Forge's ~113 decision methods change
 between releases. After upgrading Forge, regenerate it:
 

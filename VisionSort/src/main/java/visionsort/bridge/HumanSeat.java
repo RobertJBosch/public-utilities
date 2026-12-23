@@ -106,9 +106,9 @@ final class HumanSeat {
         void send(String type, JsonObject fields);
     }
 
-    /** What the open decision is about, to apply its answer. */
+    /** What the open decision is about, to apply its answer; before: how many answers were replayed before it. */
     private record Pending(int id, String kind, Input input, List<Object> options, JsonObject decision,
-            CompletableFuture<JsonObject> reply, String checksum) {}
+            CompletableFuture<JsonObject> reply, String checksum, int before) {}
 
     private static final ZoneType[] ACTION_ZONES = {ZoneType.Hand, ZoneType.Battlefield, ZoneType.Command,
             ZoneType.Graveyard, ZoneType.Exile};
@@ -129,6 +129,7 @@ final class HumanSeat {
     private static final int NAME_LIST_MAX = 60;
     private static final Field CONFIRM_CARD;
     private static final Field CONFIRM_SA;
+    private static final Field AMOUNTS;
     private static final Field ACTIVATING_PLAYER;
     static {
         try {
@@ -150,6 +151,8 @@ final class HumanSeat {
             CONFIRM_CARD.setAccessible(true);
             CONFIRM_SA = InputConfirm.class.getDeclaredField("sa");
             CONFIRM_SA.setAccessible(true);
+            AMOUNTS = InputSelectTargets.class.getDeclaredField("divisionValues");
+            AMOUNTS.setAccessible(true);
             ACTIVATING_PLAYER = SpellAbility.class.getDeclaredField("activatingPlayer");
             ACTIVATING_PLAYER.setAccessible(true);
         } catch (ReflectiveOperationException e) {
@@ -448,8 +451,8 @@ final class HumanSeat {
             final String want = next == null ? null : str(next, "checksum");
             if (next != null && kind.equals(str(next, "kind")) && (want == null || want.equals(checksum))) {
                 replay.pollFirst();
+                final Pending p = new Pending(id, kind, input, options, d, reply, checksum, replayed);
                 replayed++;
-                final Pending p = new Pending(id, kind, input, options, d, reply, checksum);
                 pending = p;
                 final JsonObject a = next.deepCopy();
                 a.addProperty("decision", id);
@@ -477,27 +480,26 @@ final class HumanSeat {
         final JsonObject m = new JsonObject();
         m.add("state", owner.state());
         m.add("decision", d);
-        pending = new Pending(id, kind, input, options, d, reply, checksum);
+        pending = new Pending(id, kind, input, options, d, reply, checksum, replayed);
         sink.send("decision", m);
         return id;
     }
 
-    private void refuse(final int id, final String reason) {
+    private void refuse(final Pending p, final String reason) {
         // every refusal in bridge.log, with the decision and its kind: a report's log then says what was refused and
         // why, whichever path refused it (the sweep, 2026-12-06: block pairs, pay_mana and dialogs said nothing)
-        final Pending p = pending;
-        System.err.println("VisionSort refused: decision " + id + (p != null && p.id() == id ? " (" + p.kind() + ")" : "")
+        System.err.println("VisionSort refused: decision " + p.id() + " (" + p.kind() + ")"
                 + (replaying || resumePending ? " while replaying" : "") + ": " + reason);
         if (replaying || resumePending) {
-            // a recorded answer this game won't take: live from here, and it isn't counted as replayed. Its last
-            // answer too (resumePending): that used to send VisionSort a "refused" for a decision it never saw,
-            // then "resumed" said exact (cleanup pass 2026-11-26)
-            replayed--;
+            // a recorded answer this game won't take: live from here, and it isn't counted as replayed, nor what was
+            // asked in the middle of it. Its last answer too (resumePending): that used to send VisionSort a
+            // "refused" for a decision it never saw, then "resumed" said exact (cleanup pass 2026-11-26)
+            replayed = p.before();
             drift();
             return;
         }
         final JsonObject m = new JsonObject();
-        m.addProperty("decision", id);
+        m.addProperty("decision", p.id());
         m.addProperty("reason", reason);
         sink.send("refused", m);
     }
@@ -547,7 +549,7 @@ final class HumanSeat {
                 record(pending, a);
                 return a;
             }
-            refuse(id, problem);
+            refuse(pending, problem);
             reply = new CompletableFuture<>();
             send(kind, clean(text), fields, null, null, reply, id);
         }
@@ -685,7 +687,13 @@ final class HumanSeat {
                 problem = complaint;
             }
             if (problem != null) {
-                refuse(p.id(), problem);
+                final Combat combat = game.getCombat();
+                if (in instanceof InputAttack) {       // what a refused attack or set of blocks declared is out again:
+                    takeOutMine(combat, combat.getAttackers());      // the decision asked again is the first one, as a
+                } else if (in instanceof InputBlock) {               // replay sees it (the combat is in its checksum)
+                    takeOutMine(combat, combat.getAllBlockers());
+                }
+                refuse(p, problem);
                 deliver(in, p.id());
             } else {
                 deliver(in, 0);                       // accepted in part: what's left
@@ -803,7 +811,107 @@ final class HumanSeat {
         }
     }
 
+    /**
+     * The whole answer to a choice of cards, players or targets, selected through Forge's input one by one - or none of
+     * it: a refusal takes back what the answer had selected (replays-stay-on-track, design Decision 4). Game #42: two
+     * targets picked, the second refused, then none chosen - and Forge exiled the first, still selected from before.
+     */
     private String picks(final Pending p, final Input in, final JsonArray picks) {
+        final List<TrackableObject> had = selected(in);
+        final List<Integer> amounts = amountsOf(in) == null ? null : new ArrayList<>(amountsOf(in));
+        String problem = "";                           // (an answer that doesn't parse is taken back too)
+        try {
+            problem = selectAll(p, in, picks);
+            return problem;
+        } finally {
+            if (problem != null && !finished(in)) {
+                takeBack(p, in, had, amounts);
+            }
+        }
+    }
+
+    /** Select what's selected now and wasn't in `had` once more, newest first - every input picks() reaches takes a second
+     *  selection as taking it back - and select again what `had` has and isn't now. */
+    private void takeBack(final Pending p, final Input in, final List<TrackableObject> had, final List<Integer> amounts) {
+        List<TrackableObject> now = selected(in);
+        for (int i = 0; i <= 2 * p.options().size() && !finished(in); i++) {
+            final List<TrackableObject> wrong = new ArrayList<>(had);
+            wrong.removeAll(now);
+            final List<TrackableObject> added = new ArrayList<>(now);
+            added.removeAll(had);
+            wrong.addAll(added);
+            final Object o = wrong.isEmpty() ? null : optionOf(p, wrong.get(wrong.size() - 1));
+            if (o == null) {
+                break;
+            }
+            select(in, o);
+            final List<TrackableObject> then = selected(in);
+            if (then.equals(now)) {
+                break;                                 // (it didn't help: the check below says what's left)
+            }
+            now = then;
+        }
+        final java.util.Collection<Integer> left = amountsOf(in);
+        if (left != null) {                            // Forge gives an amount back at the end of its list, and an answer
+            left.clear();                              // names one by its place there: the list as it was
+            left.addAll(amounts);
+        }
+        if (!now.equals(had)) {
+            System.err.println("VisionSort refused: decision " + p.id() + " (" + p.kind() + "): the refused answer couldn't be "
+                    + "taken back whole: selected " + now + ", before it " + had);
+        }
+        if (!finished(in) && in instanceof InputBase b) {
+            b.showMessageInitial();                    // its own prompt again, after a refusal's
+        }
+    }
+
+    /** What this input has selected, in the order it was. */
+    private static List<TrackableObject> selected(final Input in) {
+        final Selection s = selection(in);
+        return s == null ? List.of() : new ArrayList<>(s.chosen());
+    }
+
+    /** The amounts left to give when a spell with divided damage gets new targets (Redirect): Forge's own list, or null. */
+    @SuppressWarnings("unchecked")
+    private static java.util.Collection<Integer> amountsOf(final Input in) {
+        try {
+            return in instanceof InputSelectTargets ? (java.util.Collection<Integer>) AMOUNTS.get(in) : null;
+        } catch (IllegalAccessException e) {
+            return null;
+        }
+    }
+
+    private static Object optionOf(final Pending p, final TrackableObject view) {
+        for (final Object o : p.options()) {
+            if (view.equals(o instanceof Card c ? c.getView() : o instanceof Player pl ? pl.getView()
+                    : o instanceof SpellAbilityStackInstance si ? si.getView() : null)) {
+                return o;
+            }
+        }
+        return null;
+    }
+
+    /** Select one option (or un-select it): whether Forge took it. */
+    private static boolean select(final Input in, final Object o) {
+        if (o instanceof Card c) {
+            return in.selectCard(c, null, null);
+        }
+        if (o instanceof Player pl) {
+            in.selectPlayer(pl, null);                 // (Forge doesn't say; it offers only the players it takes)
+            return true;
+        }
+        return o instanceof SpellAbilityStackInstance si && in.selectAbility(si.getSpellAbility());
+    }
+
+    /** Forge's reason for refusing a target, which it writes into its prompt ("<card> - Cannot target this card (must have
+     *  different controllers)"), as ": Cannot target ..."; "" when it said nothing. */
+    private String targetRefusal(final Input in, final String before) {
+        final int at = prompt.indexOf(" - ");
+        return in instanceof InputSelectTargets && at >= 0 && !prompt.equals(before)
+                ? ": " + clean(withoutIds(prompt.substring(at + 3))) : "";
+    }
+
+    private String selectAll(final Pending p, final Input in, final JsonArray picks) {
         for (final JsonElement e : picks) {
             if (finished(in)) {
                 break;                                 // Forge had all it needed
@@ -813,19 +921,9 @@ final class HumanSeat {
                 return "There's no option " + i;
             }
             final Object o = p.options().get(i);
-            final boolean ok;
-            if (o instanceof Card c) {
-                ok = in.selectCard(c, null, null);
-            } else if (o instanceof Player pl) {
-                in.selectPlayer(pl, null);
-                ok = true;
-            } else if (o instanceof SpellAbilityStackInstance si) {
-                ok = in.selectAbility(si.getSpellAbility());
-            } else {
-                ok = false;
-            }
-            if (!ok) {
-                return complaint != null ? complaint : "Forge won't take " + label(o);
+            final String before = prompt;
+            if (!select(in, o)) {
+                return complaint != null ? complaint : "Forge won't take " + label(o) + targetRefusal(in, before);
             }
         }
         if (!finished(in)) {
@@ -909,7 +1007,7 @@ final class HumanSeat {
     }
 
     /** The whole set of blocks, through Forge's block input in rounds (combat-requirements: any order), then Forge's
-     *  validateBlocks; a pair left over is refused with why(), the combat left as one pass in order leaves it. */
+     *  validateBlocks; a pair left over is refused with why(). */
     private String block(final Input in, final JsonArray blocks) {
         final Combat combat = game.getCombat();
         takeOutMine(combat, combat.getAllBlockers());     // start from no blocks
@@ -946,8 +1044,7 @@ final class HumanSeat {
             }
         }
         if (!left.isEmpty()) {
-            // refused: leave the combat as one pass in order left it before rounds (the decision asked again carries
-            // its checksum), and say why for the first pair that pass refuses
+            // refused: say why for the first pair that one pass in order refuses (apply() clears the combat)
             takeOutMine(combat, combat.getAllBlockers());
             for (final JsonElement e : blocks) {
                 final JsonArray pair = e.getAsJsonArray();
